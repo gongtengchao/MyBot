@@ -4,7 +4,7 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,7 +14,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -26,6 +25,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.example.mybot.data.ApiClient
+import com.example.mybot.data.Settings
 import com.example.mybot.data.SettingsRepository
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -33,10 +34,7 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
-
         val repository = SettingsRepository(applicationContext)
-
         setContent {
             MaterialTheme {
                 SettingsScreen(repository)
@@ -47,66 +45,85 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun SettingsScreen(repository: SettingsRepository) {
-    var baseUrl by remember { mutableStateOf("") }
-    var apiKey by remember { mutableStateOf("") }
-    var model by remember { mutableStateOf("") }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    // 启动时读一次已保存的设置
+    var baseUrl by remember { mutableStateOf("") }
+    var apiKey by remember { mutableStateOf("") }
+    var model by remember { mutableStateOf("") }
+    var testing by remember { mutableStateOf(false) }
+    var lastReply by remember { mutableStateOf("") }
+
     LaunchedEffect(Unit) {
-        val saved = repository.settings.first()
-        baseUrl = saved.baseUrl
-        apiKey = saved.apiKey
-        model = saved.model
+        val s = repository.settings.first()
+        baseUrl = s.baseUrl
+        apiKey = s.apiKey
+        model = s.model
     }
 
-    Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .padding(innerPadding)
-                .padding(24.dp)
-                .verticalScroll(rememberScrollState())
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Text("设置", style = MaterialTheme.typography.headlineSmall)
+
+        OutlinedTextField(
+            value = baseUrl, onValueChange = { baseUrl = it },
+            label = { Text("Base URL") }, singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        OutlinedTextField(
+            value = apiKey, onValueChange = { apiKey = it },
+            label = { Text("API Key") }, singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        OutlinedTextField(
+            value = model, onValueChange = { model = it },
+            label = { Text("模型名") }, singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Button(
+            onClick = {
+                scope.launch {
+                    repository.save(baseUrl.trim(), apiKey.trim(), model.trim())
+                    Toast.makeText(context, "已保存", Toast.LENGTH_SHORT).show()
+                }
+            },
+            modifier = Modifier.fillMaxWidth()
         ) {
-            Text("设置", style = MaterialTheme.typography.headlineMedium)
+            Text("保存")
+        }
 
-            OutlinedTextField(
-                value = baseUrl,
-                onValueChange = { baseUrl = it },
-                label = { Text("Base URL") },
-                placeholder = { Text("https://你的地址/v1") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().padding(top = 24.dp)
-            )
-
-            OutlinedTextField(
-                value = apiKey,
-                onValueChange = { apiKey = it },
-                label = { Text("API Key") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().padding(top = 16.dp)
-            )
-
-            OutlinedTextField(
-                value = model,
-                onValueChange = { model = it },
-                label = { Text("模型名") },
-                placeholder = { Text("例如 deepseek-chat") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().padding(top = 16.dp)
-            )
-
-            Button(
-                onClick = {
-                    scope.launch {
-                        repository.save(baseUrl, apiKey, model)
-                        Toast.makeText(context, "已保存", Toast.LENGTH_SHORT).show()
+        Button(
+            onClick = {
+                val cfg = Settings(baseUrl.trim(), apiKey.trim(), model.trim())
+                scope.launch {
+                    testing = true
+                    lastReply = ""
+                    try {
+                        val reply = ApiClient(cfg).chat("你好，请用一句话回复")
+                        lastReply = reply
+                        Toast.makeText(context, "连接成功", Toast.LENGTH_SHORT).show()
+                    } catch (e: Exception) {
+                        lastReply = "失败：${e.message}"
+                        Toast.makeText(context, "失败：${e.message}", Toast.LENGTH_LONG).show()
+                    } finally {
+                        testing = false
                     }
-                },
-                modifier = Modifier.padding(top = 24.dp)
-            ) {
-                Text("保存")
-            }
+                }
+            },
+            enabled = !testing,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(if (testing) "测试中…" else "测试连接")
+        }
+
+        if (lastReply.isNotBlank()) {
+            Text("回复：\n$lastReply", style = MaterialTheme.typography.bodyMedium)
         }
     }
 }
