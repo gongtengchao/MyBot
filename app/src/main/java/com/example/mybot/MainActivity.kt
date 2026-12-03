@@ -1,9 +1,13 @@
 package com.example.mybot
 
+import android.Manifest
+import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,11 +29,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
 import com.example.mybot.data.ApiClient
+import com.example.mybot.data.ChatTurn
 import com.example.mybot.data.Settings
 import com.example.mybot.data.SettingsRepository
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import java.util.concurrent.TimeUnit
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -37,14 +45,19 @@ class MainActivity : ComponentActivity() {
         val repository = SettingsRepository(applicationContext)
         setContent {
             MaterialTheme {
-                SettingsScreen(repository)
+                var screen by remember { mutableStateOf("settings") }
+                if (screen == "chat") {
+                    ChatScreen(repository = repository, onBack = { screen = "settings" })
+                } else {
+                    SettingsScreen(repository = repository, onOpenChat = { screen = "chat" })
+                }
             }
         }
     }
 }
 
 @Composable
-fun SettingsScreen(repository: SettingsRepository) {
+fun SettingsScreen(repository: SettingsRepository, onOpenChat: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -53,6 +66,15 @@ fun SettingsScreen(repository: SettingsRepository) {
     var model by remember { mutableStateOf("") }
     var testing by remember { mutableStateOf(false) }
     var lastReply by remember { mutableStateOf("") }
+
+    // 通知权限（Android 13+）
+    val notifPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (!granted) {
+            Toast.makeText(context, "没给通知权限，提醒可能不会弹出来", Toast.LENGTH_LONG).show()
+        }
+    }
 
     LaunchedEffect(Unit) {
         val s = repository.settings.first()
@@ -105,7 +127,7 @@ fun SettingsScreen(repository: SettingsRepository) {
                     testing = true
                     lastReply = ""
                     try {
-                        val reply = ApiClient(cfg).chat("你好，请用一句话回复")
+                        val reply = ApiClient(cfg).chat(listOf(ChatTurn("user", "你好，请用一句话回复")))
                         lastReply = reply
                         Toast.makeText(context, "连接成功", Toast.LENGTH_SHORT).show()
                     } catch (e: Exception) {
@@ -120,6 +142,51 @@ fun SettingsScreen(repository: SettingsRepository) {
             modifier = Modifier.fillMaxWidth()
         ) {
             Text(if (testing) "测试中…" else "测试连接")
+        }
+
+        Button(
+            onClick = onOpenChat,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("开始聊天")
+        }
+
+        Button(
+            onClick = {
+                if (Build.VERSION.SDK_INT >= 33) {
+                    notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+                val request = OneTimeWorkRequestBuilder<ReminderWorker>()
+                    .setInitialDelay(10, TimeUnit.SECONDS)
+                    .build()
+                WorkManager.getInstance(context).enqueue(request)
+                Toast.makeText(context, "10 秒后给你发消息", Toast.LENGTH_SHORT).show()
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("10 秒后提醒我")
+        }
+        Button(
+            onClick = {
+                if (Build.VERSION.SDK_INT >= 33) {
+                    notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+                ReminderScheduler.schedule(context)
+                Toast.makeText(context, "已开启：每天早上 8 点左右会找你", Toast.LENGTH_LONG).show()
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("开启每日提醒")
+        }
+
+        Button(
+            onClick = {
+                ReminderScheduler.cancel(context)
+                Toast.makeText(context, "已关闭每日提醒", Toast.LENGTH_SHORT).show()
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("关闭每日提醒")
         }
 
         if (lastReply.isNotBlank()) {
