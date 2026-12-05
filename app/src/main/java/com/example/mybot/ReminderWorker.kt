@@ -2,7 +2,9 @@ package com.example.mybot
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.work.CoroutineWorker
@@ -27,7 +29,6 @@ class ReminderWorker(
         val repo = SettingsRepository(applicationContext)
         val settings = repo.settings.first()
 
-
         // 让模型按人设现编一句话；失败就用兜底文案
         val text = try {
             ApiClient(settings).chat(
@@ -40,7 +41,7 @@ class ReminderWorker(
             "该休息一下啦 🐋"
         }
 
-        // ★ 新增：把这条主动消息也存进数据库，聊天页才看得到
+        // 把这条主动消息也存进数据库，聊天页才看得到
         val dao = ChatDatabase.get(applicationContext).chatDao()
         val conversationId = dao.conversations().first().firstOrNull()?.id
             ?: dao.insertConversation(Conversation(title = "默认对话"))
@@ -65,11 +66,23 @@ class ReminderWorker(
             manager.createNotificationChannel(channel)
         }
 
+        val openIntent = Intent(applicationContext, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra("open_chat", true)
+        }
+        val pending = PendingIntent.getActivity(
+            applicationContext, 0, openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
         val notification = NotificationCompat.Builder(applicationContext, "reminder")
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle("MyBot")
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setContentIntent(pending)
             .setAutoCancel(true)
             .build()
 

@@ -1,6 +1,9 @@
 package com.example.mybot
 
 import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
@@ -13,6 +16,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -29,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import com.example.mybot.data.ApiClient
@@ -40,18 +45,29 @@ import kotlinx.coroutines.launch
 import java.util.concurrent.TimeUnit
 
 class MainActivity : ComponentActivity() {
+    private var screenState by mutableStateOf("settings")
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (intent?.getBooleanExtra("open_chat", false) == true) {
+            screenState = "chat"
+        }
         val repository = SettingsRepository(applicationContext)
         setContent {
             MaterialTheme {
-                var screen by remember { mutableStateOf("settings") }
-                if (screen == "chat") {
-                    ChatScreen(repository = repository, onBack = { screen = "settings" })
+                if (screenState == "chat") {
+                    ChatScreen(repository = repository, onBack = { screenState = "settings" })
                 } else {
-                    SettingsScreen(repository = repository, onOpenChat = { screen = "chat" })
+                    SettingsScreen(repository = repository, onOpenChat = { screenState = "chat" })
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.getBooleanExtra("open_chat", false)) {
+            screenState = "chat"
         }
     }
 }
@@ -67,13 +83,23 @@ fun SettingsScreen(repository: SettingsRepository, onOpenChat: () -> Unit) {
     var testing by remember { mutableStateOf(false) }
     var lastReply by remember { mutableStateOf("") }
 
-    // 通知权限（Android 13+）
+    // 通知权限（Android 13+）：授权完成后再执行真正的动作
+    var pendingAction by remember { mutableStateOf("") }
     val notifPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (!granted) {
-            Toast.makeText(context, "没给通知权限，提醒可能不会弹出来", Toast.LENGTH_LONG).show()
+        if (granted) {
+            when (pendingAction) {
+                "ten" -> enqueueTenSeconds(context)
+                "daily" -> {
+                    ReminderScheduler.schedule(context)
+                    Toast.makeText(context, "已开启：每天早上 8 点左右会找你", Toast.LENGTH_LONG).show()
+                }
+            }
+        } else {
+            Toast.makeText(context, "没给通知权限，提醒弹不出来", Toast.LENGTH_LONG).show()
         }
+        pendingAction = ""
     }
 
     LaunchedEffect(Unit) {
@@ -86,6 +112,7 @@ fun SettingsScreen(repository: SettingsRepository, onOpenChat: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .systemBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -153,26 +180,27 @@ fun SettingsScreen(repository: SettingsRepository, onOpenChat: () -> Unit) {
 
         Button(
             onClick = {
-                if (Build.VERSION.SDK_INT >= 33) {
+                if (!hasNotifPermission(context)) {
+                    pendingAction = "ten"
                     notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    enqueueTenSeconds(context)
                 }
-                val request = OneTimeWorkRequestBuilder<ReminderWorker>()
-                    .setInitialDelay(10, TimeUnit.SECONDS)
-                    .build()
-                WorkManager.getInstance(context).enqueue(request)
-                Toast.makeText(context, "10 秒后给你发消息", Toast.LENGTH_SHORT).show()
             },
             modifier = Modifier.fillMaxWidth()
         ) {
             Text("10 秒后提醒我")
         }
+
         Button(
             onClick = {
-                if (Build.VERSION.SDK_INT >= 33) {
+                if (!hasNotifPermission(context)) {
+                    pendingAction = "daily"
                     notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    ReminderScheduler.schedule(context)
+                    Toast.makeText(context, "已开启：每天早上 8 点左右会找你", Toast.LENGTH_LONG).show()
                 }
-                ReminderScheduler.schedule(context)
-                Toast.makeText(context, "已开启：每天早上 8 点左右会找你", Toast.LENGTH_LONG).show()
             },
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -193,4 +221,17 @@ fun SettingsScreen(repository: SettingsRepository, onOpenChat: () -> Unit) {
             Text("回复：\n$lastReply", style = MaterialTheme.typography.bodyMedium)
         }
     }
+}
+
+private fun hasNotifPermission(context: Context): Boolean =
+    Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(
+        context, Manifest.permission.POST_NOTIFICATIONS
+    ) == PackageManager.PERMISSION_GRANTED
+
+private fun enqueueTenSeconds(context: Context) {
+    val request = OneTimeWorkRequestBuilder<ReminderWorker>()
+        .setInitialDelay(10, TimeUnit.SECONDS)
+        .build()
+    WorkManager.getInstance(context).enqueue(request)
+    Toast.makeText(context, "10 秒后给你发消息", Toast.LENGTH_SHORT).show()
 }
