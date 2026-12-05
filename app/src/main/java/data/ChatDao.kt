@@ -7,6 +7,12 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface ChatDao {
+    @Query("UPDATE conversations SET title = :title WHERE id = :id")
+    suspend fun renameConversation(id: Long, title: String)
+
+    @Query("DELETE FROM conversations WHERE id = :id")
+    suspend fun deleteConversation(id: Long)
+
 
     @Query("SELECT * FROM conversations ORDER BY createdAt ASC")
     fun conversations(): Flow<List<Conversation>>
