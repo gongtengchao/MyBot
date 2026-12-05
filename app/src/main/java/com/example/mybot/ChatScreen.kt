@@ -21,7 +21,6 @@ import com.example.mybot.data.SettingsRepository
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
-import kotlin.random.Random
 
 private const val PERSONA =
     "你是小鲸鱼，说话简短、温暖、口语化，偶尔用鲸鱼表情🐋。" +
@@ -107,20 +106,25 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        // 顶栏
+    Column(modifier = Modifier.fillMaxSize().systemBarsPadding()) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             TextButton(onClick = onBack) { Text("← 返回") }
-            Spacer(Modifier.weight(1f))
+            Spacer(Modifier.width(8.dp))
             Text("MyBot", style = MaterialTheme.typography.titleLarge)
             Spacer(Modifier.weight(1f))
-            Spacer(Modifier.width(72.dp))
+            TextButton(onClick = {
+                val cid = conversationId
+                if (cid != null) {
+                    scope.launch { dao.clearMessages(conversationId = cid) }
+                }
+            }) {
+                Text("清空${conversationId ?: "?"}", fontSize = 13.sp)
+            }
         }
-
-        // 消息列表
+    // 消息列表
         LazyColumn(
             state = listState,
             modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp),

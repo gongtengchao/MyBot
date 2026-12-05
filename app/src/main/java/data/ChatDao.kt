@@ -10,6 +10,9 @@ interface ChatDao {
 
     @Query("SELECT * FROM conversations ORDER BY createdAt ASC")
     fun conversations(): Flow<List<Conversation>>
+    @Query("DELETE FROM messages WHERE conversationId = :conversationId")
+    suspend fun clearMessages(conversationId: Long)
+
 
     @Insert
     suspend fun insertConversation(conversation: Conversation): Long
