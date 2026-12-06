@@ -1,6 +1,7 @@
 package com.example.mybot.data
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
@@ -11,23 +12,27 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /** 一轮对话：role 是 "user" 或 "assistant" */
 data class ChatTurn(val role: String, val content: String)
+
+/** HTTP 错误（带状态码，方便判断该不该重试） */
+class ApiException(val code: Int, val detail: String) : Exception("HTTP $code: $detail")
 
 class ApiClient(private val config: Settings) {
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(120, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
         .build()
 
-    /** 一次性：发整段历史，返回完整回复 */
-    suspend fun chat(history: List<ChatTurn>): String = withContext(Dispatchers.IO) {
-        val base = config.baseUrl.trim().trimEnd('/')
-        val url = "$base/chat/completions"
+    private val jsonType = "application/json; charset=utf-8".toMediaType()
 
+    private fun buildRequest(history: List<ChatTurn>, stream: Boolean): Request {
+        val base = config.baseUrl.trim().trimEnd('/')
         val messagesJson = JSONArray()
         for (turn in history) {
             messagesJson.put(JSONObject().apply {
@@ -35,59 +40,76 @@ class ApiClient(private val config: Settings) {
                 put("content", turn.content)
             })
         }
-
         val payload = JSONObject().apply {
             put("model", config.model)
             put("messages", messagesJson)
+            if (stream) put("stream", true)
         }
-
-        val request = Request.Builder()
-            .url(url)
+        return Request.Builder()
+            .url("$base/chat/completions")
             .addHeader("Authorization", "Bearer ${config.apiKey}")
-            .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .post(payload.toString().toRequestBody(jsonType))
             .build()
-
-        client.newCall(request).execute().use { response ->
-            val body = response.body?.string().orEmpty()
-            if (!response.isSuccessful) {
-                throw Exception("HTTP ${response.code}: ${body.take(300)}")
-            }
-            JSONObject(body)
-                .getJSONArray("choices")
-                .getJSONObject(0)
-                .getJSONObject("message")
-                .getString("content")
-        }
     }
 
-    /** 流式：边生成边吐出增量文本 */
+    /** 网络抖动 / 服务端 5xx / 限流 429 才重试；密钥或参数错了就别重试了 */
+    private fun isRetryable(e: Throwable): Boolean = when (e) {
+        is IOException -> true
+        is ApiException -> e.code >= 500 || e.code == 429
+        else -> false
+    }
+
+    /** 一次性：发整段历史，返回完整回复（失败自动重试，最多 3 次） */
+    suspend fun chat(history: List<ChatTurn>): String = withContext(Dispatchers.IO) {
+        var last: Exception? = null
+        for (attempt in 0..2) {
+            try {
+                val text = client.newCall(buildRequest(history, stream = false)).execute().use { response ->
+                    val body = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) throw ApiException(response.code, body.take(300))
+                    JSONObject(body)
+                        .getJSONArray("choices")
+                        .getJSONObject(0)
+                        .getJSONObject("message")
+                        .getString("content")
+                }
+                return@withContext text
+            } catch (e: Exception) {
+                last = e
+                if (!isRetryable(e) || attempt == 2) throw e
+                delay(1000L * (attempt + 1))
+            }
+        }
+        throw last ?: IllegalStateException("未知错误")
+    }
+
+    /** 流式：边生成边吐出增量文本。还没出字就断线会自动重试 */
     fun chatStream(history: List<ChatTurn>): Flow<String> = flow {
-        val base = config.baseUrl.trim().trimEnd('/')
-        val url = "$base/chat/completions"
-
-        val messagesJson = JSONArray()
-        for (turn in history) {
-            messagesJson.put(JSONObject().apply {
-                put("role", turn.role)
-                put("content", turn.content)
-            })
+        var attempt = 0
+        while (true) {
+            var received = false
+            try {
+                streamOnce(history) { chunk ->
+                    received = true
+                    emit(chunk)
+                }
+                return@flow
+            } catch (e: Exception) {
+                // 已经吐过字就不重试，避免同一条消息出现两遍
+                if (!received && isRetryable(e) && attempt < 2) {
+                    attempt++
+                    delay(1000L * attempt)
+                } else {
+                    throw e
+                }
+            }
         }
+    }.flowOn(Dispatchers.IO)
 
-        val payload = JSONObject().apply {
-            put("model", config.model)
-            put("messages", messagesJson)
-            put("stream", true)
-        }
-
-        val request = Request.Builder()
-            .url(url)
-            .addHeader("Authorization", "Bearer ${config.apiKey}")
-            .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-            .build()
-
-        client.newCall(request).execute().use { response ->
+    private suspend fun streamOnce(history: List<ChatTurn>, onChunk: suspend (String) -> Unit) {
+        client.newCall(buildRequest(history, stream = true)).execute().use { response ->
             if (!response.isSuccessful) {
-                throw Exception("HTTP ${response.code}: ${response.body?.string()?.take(300)}")
+                throw ApiException(response.code, response.body?.string()?.take(300).orEmpty())
             }
             val source = response.body!!.source()
             while (true) {
@@ -101,8 +123,8 @@ class ApiClient(private val config: Settings) {
                         ?.optJSONObject("delta")?.opt("content")
                     if (obj is String) obj else ""
                 } catch (_: Exception) { "" }
-                if (delta.isNotEmpty()) emit(delta)
+                if (delta.isNotEmpty()) onChunk(delta)
             }
         }
-    }.flowOn(Dispatchers.IO)
+    }
 }
