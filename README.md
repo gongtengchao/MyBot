@@ -5,9 +5,15 @@
 ## 简介
 
 MyBot 是一个独立开发的 Android AI 聊天应用，接入 [DeepSeek](https://platform.deepseek.com) 的对话 API。目标不是做一个「聊天框 Demo」，而是做一个能长期待在手机里的私人助手：像人一样说话，按时主动关心你，并逐步具备记忆和动手能力。
+## 界面截图
 
-> 软件工程专业个人项目，用于学习 Android 工程化开发与 LLM 应用落地。
+| 设置页 | 聊天 |
+| :---: | :---: |
+| ![设置页](docs/screenshots/settings.jpg) | ![聊天](docs/screenshots/chat.jpg) |
 
+| 会话列表 | 主动消息通知 |
+| :---: | :---: |
+| ![会话列表](docs/screenshots/history.jpg) | ![通知](docs/screenshots/notification.jpg) |
 ## 已实现功能
 
 - [x] **本地配置管理** — DataStore 保存 Base URL / API Key / 模型名
