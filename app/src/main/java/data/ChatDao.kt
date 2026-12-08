@@ -13,12 +13,11 @@ interface ChatDao {
     @Query("DELETE FROM conversations WHERE id = :id")
     suspend fun deleteConversation(id: Long)
 
-
     @Query("SELECT * FROM conversations ORDER BY createdAt ASC")
     fun conversations(): Flow<List<Conversation>>
+
     @Query("DELETE FROM messages WHERE conversationId = :conversationId")
     suspend fun clearMessages(conversationId: Long)
-
 
     @Insert
     suspend fun insertConversation(conversation: Conversation): Long
@@ -28,4 +27,8 @@ interface ChatDao {
 
     @Insert
     suspend fun insertMessage(message: Message): Long
+
+    // 把某条消息的图片清掉（文字保留）
+    @Query("UPDATE messages SET imagePath = NULL WHERE id = :id")
+    suspend fun clearImagePath(id: Long)
 }

@@ -3,10 +3,12 @@ package com.example.mybot
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -19,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -90,7 +93,6 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
         val id = conversationId
         val uri = pickedUri
         val rawText = input.trim()
-        // 只发图不写字也允许
         val text = if (rawText.isEmpty() && uri != null) "看一下这张图" else rawText
         if (text.isEmpty() || id == null || sending) return
         input = ""
@@ -100,7 +102,6 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
             sending = true
             streamingText = ""
             try {
-                // 先把图片落到 App 私有目录，再把路径存进消息
                 val imagePath = uri?.let { saveImageToFiles(context, it) }
                 val imageBase64 = imagePath?.let { fileToBase64(it) }
 
@@ -114,7 +115,6 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
                 val settings = repository.settings.first()
                 val turns = listOf(ChatTurn("system", PERSONA)) +
                         dao.messagesOf(id).first().map { ChatTurn(it.role, it.content) }
-                // 把图片挂到最后一条（刚发的这条用户消息）上
                 val history = if (imageBase64 != null && turns.isNotEmpty()) {
                     turns.dropLast(1) + turns.last().copy(imageBase64 = imageBase64)
                 } else {
@@ -252,7 +252,15 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             items(messages, key = { it.id }) { msg ->
-                MessageBubble(msg)
+                MessageBubble(
+                    message = msg,
+                    onDeleteImage = { id ->
+                        scope.launch {
+                            msg.imagePath?.let { File(it).delete() }
+                            dao.clearImagePath(id)
+                        }
+                    }
+                )
             }
             val live = streamingText
             if (!live.isNullOrEmpty()) {
@@ -315,8 +323,11 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
 }
 
 @Composable
-private fun MessageBubble(message: Message) {
+private fun MessageBubble(message: Message, onDeleteImage: (Long) -> Unit = {}) {
+    val context = LocalContext.current
     val isUser = message.role == "user"
+    var showImageMenu by remember { mutableStateOf(false) }
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start
@@ -330,20 +341,48 @@ private fun MessageBubble(message: Message) {
             val contentColor = if (isUser) MaterialTheme.colorScheme.onPrimary
             else MaterialTheme.colorScheme.onSurfaceVariant
             Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                // ★ 图片（如果有）
                 val path = message.imagePath
                 if (path != null) {
                     val bmp = remember(path) { BitmapFactory.decodeFile(path) }
                     if (bmp != null) {
-                        Image(
-                            bitmap = bmp.asImageBitmap(),
-                            contentDescription = "图片",
-                            contentScale = ContentScale.FillWidth,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 220.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                        )
+                        Box {
+                            Image(
+                                bitmap = bmp.asImageBitmap(),
+                                contentDescription = "图片",
+                                contentScale = ContentScale.FillWidth,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 220.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .pointerInput(path) {
+                                        detectTapGestures(onLongPress = { showImageMenu = true })
+                                    }
+                            )
+                            DropdownMenu(
+                                expanded = showImageMenu,
+                                onDismissRequest = { showImageMenu = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("保存到相册") },
+                                    onClick = {
+                                        showImageMenu = false
+                                        val ok = saveImageToGallery(context, path)
+                                        Toast.makeText(
+                                            context,
+                                            if (ok) "已保存到相册" else "保存失败",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("删除图片") },
+                                    onClick = {
+                                        showImageMenu = false
+                                        onDeleteImage(message.id)
+                                    }
+                                )
+                            }
+                        }
                         Spacer(Modifier.height(6.dp))
                     }
                 }
@@ -455,5 +494,35 @@ private fun fileToBase64(path: String): String? {
         android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP)
     } catch (e: Exception) {
         null
+    }
+}
+
+/** 把 App 里的图片存一份到系统相册（Android 10+ 免权限） */
+private fun saveImageToGallery(context: android.content.Context, path: String): Boolean {
+    return try {
+        val bmp = BitmapFactory.decodeFile(path) ?: return false
+        val resolver = context.contentResolver
+        val values = android.content.ContentValues().apply {
+            put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, File(path).name)
+            put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "Pictures/MyBot")
+                put(android.provider.MediaStore.Images.Media.IS_PENDING, 1)
+            }
+        }
+        val uri = resolver.insert(
+            android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values
+        ) ?: return false
+        resolver.openOutputStream(uri)?.use { out ->
+            bmp.compress(Bitmap.CompressFormat.JPEG, 90, out)
+        }
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            values.clear()
+            values.put(android.provider.MediaStore.Images.Media.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+        }
+        true
+    } catch (e: Exception) {
+        false
     }
 }
