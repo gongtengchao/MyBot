@@ -36,6 +36,7 @@ import com.example.mybot.data.ApiClient
 import com.example.mybot.data.ChatDatabase
 import com.example.mybot.data.ChatTurn
 import com.example.mybot.data.Conversation
+import com.example.mybot.data.ImageClient
 import com.example.mybot.data.Message
 import com.example.mybot.data.SettingsRepository
 import kotlinx.coroutines.delay
@@ -68,6 +69,11 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
     val pickImage = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()
     ) { uri -> if (uri != null) pickedUri = uri }
+
+    // 文生图
+    var showDrawDialog by remember { mutableStateOf(false) }
+    var drawPrompt by remember { mutableStateOf("") }
+    var drawing by remember { mutableStateOf(false) }
 
     // 首次进入：没有会话就建一个「默认对话」
     LaunchedEffect(Unit) {
@@ -151,6 +157,38 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
             } finally {
                 streamingText = null
                 sending = false
+            }
+        }
+    }
+
+    fun startDraw(prompt: String) {
+        val id = conversationId ?: return
+        scope.launch {
+            drawing = true
+            try {
+                val settings = repository.settings.first()
+                val result = ImageClient.generate(prompt, settings.imageApiKey)
+                result.onSuccess { bmp ->
+                    val path = saveBitmapToFiles(context, bmp)
+                    dao.insertMessage(
+                        Message(
+                            conversationId = id,
+                            role = "assistant",
+                            content = "画好啦 🐋",
+                            imagePath = path
+                        )
+                    )
+                }.onFailure { e ->
+                    dao.insertMessage(
+                        Message(
+                            conversationId = id,
+                            role = "assistant",
+                            content = "（画图失败：${e.message}）"
+                        )
+                    )
+                }
+            } finally {
+                drawing = false
             }
         }
     }
@@ -245,6 +283,36 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
             )
         }
 
+        // 画图对话框
+        if (showDrawDialog) {
+            AlertDialog(
+                onDismissRequest = { showDrawDialog = false },
+                title = { Text("画点什么 🎨") },
+                text = {
+                    OutlinedTextField(
+                        value = drawPrompt,
+                        onValueChange = { drawPrompt = it },
+                        placeholder = { Text("例如：一只戴帽子的鲸鱼，卡通风格") },
+                        maxLines = 3
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        enabled = drawPrompt.isNotBlank(),
+                        onClick = {
+                            val p = drawPrompt.trim()
+                            showDrawDialog = false
+                            drawPrompt = ""
+                            startDraw(p)
+                        }
+                    ) { Text("开始画") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showDrawDialog = false }) { Text("取消") }
+                }
+            )
+        }
+
         // 消息列表
         LazyColumn(
             state = listState,
@@ -271,6 +339,8 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
                 }
             } else if (sending) {
                 item { Text("正在输入…", fontSize = 12.sp, modifier = Modifier.padding(8.dp)) }
+            } else if (drawing) {
+                item { Text("正在画…🎨", fontSize = 12.sp, modifier = Modifier.padding(8.dp)) }
             }
         }
 
@@ -306,6 +376,9 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
                 )
             }) {
                 Text("📷", fontSize = 22.sp)
+            }
+            IconButton(onClick = { showDrawDialog = true }) {
+                Text("🎨", fontSize = 22.sp)
             }
             OutlinedTextField(
                 value = input,
@@ -479,6 +552,18 @@ private fun saveImageToFiles(context: android.content.Context, uri: Uri): String
         val dir = File(context.filesDir, "images").apply { mkdirs() }
         val file = File(dir, "img_${System.currentTimeMillis()}.jpg")
         file.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 85, it) }
+        file.absolutePath
+    } catch (e: Exception) {
+        null
+    }
+}
+
+/** 把生成的 Bitmap 存进 App 私有目录 */
+private fun saveBitmapToFiles(context: android.content.Context, bmp: Bitmap): String? {
+    return try {
+        val dir = File(context.filesDir, "images").apply { mkdirs() }
+        val file = File(dir, "gen_${System.currentTimeMillis()}.jpg")
+        file.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 90, it) }
         file.absolutePath
     } catch (e: Exception) {
         null

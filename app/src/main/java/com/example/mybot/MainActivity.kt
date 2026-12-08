@@ -80,6 +80,7 @@ fun SettingsScreen(repository: SettingsRepository, onOpenChat: () -> Unit) {
     var baseUrl by remember { mutableStateOf("") }
     var apiKey by remember { mutableStateOf("") }
     var model by remember { mutableStateOf("") }
+    var imageApiKey by remember { mutableStateOf("") }
     var testing by remember { mutableStateOf(false) }
     var lastReply by remember { mutableStateOf("") }
 
@@ -107,6 +108,7 @@ fun SettingsScreen(repository: SettingsRepository, onOpenChat: () -> Unit) {
         baseUrl = s.baseUrl
         apiKey = s.apiKey
         model = s.model
+        imageApiKey = s.imageApiKey
     }
 
     Column(
@@ -134,11 +136,18 @@ fun SettingsScreen(repository: SettingsRepository, onOpenChat: () -> Unit) {
             label = { Text("模型名") }, singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
+        OutlinedTextField(
+            value = imageApiKey, onValueChange = { imageApiKey = it },
+            label = { Text("画图 Key（硅基流动）") }, singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
 
         Button(
             onClick = {
                 scope.launch {
-                    repository.save(baseUrl.trim(), apiKey.trim(), model.trim())
+                    repository.save(
+                        baseUrl.trim(), apiKey.trim(), model.trim(), imageApiKey.trim()
+                    )
                     Toast.makeText(context, "已保存", Toast.LENGTH_SHORT).show()
                 }
             },
@@ -149,7 +158,7 @@ fun SettingsScreen(repository: SettingsRepository, onOpenChat: () -> Unit) {
 
         Button(
             onClick = {
-                val cfg = Settings(baseUrl.trim(), apiKey.trim(), model.trim())
+                val cfg = Settings(baseUrl.trim(), apiKey.trim(), model.trim(), imageApiKey.trim())
                 scope.launch {
                     testing = true
                     lastReply = ""
