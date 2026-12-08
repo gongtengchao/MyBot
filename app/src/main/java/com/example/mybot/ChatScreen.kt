@@ -44,6 +44,7 @@ import com.example.mybot.data.ImageClient
 import com.example.mybot.data.Message
 import com.example.mybot.data.SettingsRepository
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.io.ByteArrayOutputStream
@@ -78,6 +79,7 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
     var showDrawDialog by remember { mutableStateOf(false) }
     var drawPrompt by remember { mutableStateOf("") }
     var drawing by remember { mutableStateOf(false) }
+    var drawJob by remember { mutableStateOf<Job?>(null) }
 
     // 图片全屏预览
     var previewPath by remember { mutableStateOf<String?>(null) }
@@ -95,8 +97,8 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
     }
 
     val listState = rememberLazyListState()
-    LaunchedEffect(messages.size, streamingText?.length) {
-        val extra = if (!streamingText.isNullOrEmpty()) 1 else 0
+    LaunchedEffect(messages.size, streamingText?.length, drawing) {
+        val extra = if (!streamingText.isNullOrEmpty() || drawing) 1 else 0
         if (messages.isNotEmpty() || extra > 0) {
             listState.scrollToItem(messages.size + extra - 1)
         }
@@ -170,7 +172,7 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
 
     fun startDraw(prompt: String) {
         val id = conversationId ?: return
-        scope.launch {
+        drawJob = scope.launch {
             drawing = true
             try {
                 val settings = repository.settings.first()
@@ -200,8 +202,8 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize().systemBarsPadding()) {
-        Row(
+    Column(modifier = Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
+    Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -348,7 +350,12 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
             } else if (sending) {
                 item { Text("正在输入…", fontSize = 12.sp, modifier = Modifier.padding(8.dp)) }
             } else if (drawing) {
-                item { Text("正在画…🎨", fontSize = 12.sp, modifier = Modifier.padding(8.dp)) }
+                item {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("正在画…🎨", fontSize = 12.sp, modifier = Modifier.padding(8.dp))
+                        TextButton(onClick = { drawJob?.cancel() }) { Text("取消", fontSize = 13.sp) }
+                    }
+                }
             }
         }
 
