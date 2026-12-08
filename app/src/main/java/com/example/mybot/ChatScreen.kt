@@ -8,6 +8,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -32,6 +34,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.mybot.data.ApiClient
 import com.example.mybot.data.ChatDatabase
 import com.example.mybot.data.ChatTurn
@@ -74,6 +78,9 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
     var showDrawDialog by remember { mutableStateOf(false) }
     var drawPrompt by remember { mutableStateOf("") }
     var drawing by remember { mutableStateOf(false) }
+
+    // 图片全屏预览
+    var previewPath by remember { mutableStateOf<String?>(null) }
 
     // 首次进入：没有会话就建一个「默认对话」
     LaunchedEffect(Unit) {
@@ -327,7 +334,8 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
                             msg.imagePath?.let { File(it).delete() }
                             dao.clearImagePath(id)
                         }
-                    }
+                    },
+                    onPreview = { path -> previewPath = path }
                 )
             }
             val live = streamingText
@@ -393,10 +401,41 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
             }
         }
     }
+
+    // 全屏看图
+    val preview = previewPath
+    if (preview != null) {
+        Dialog(
+            onDismissRequest = { previewPath = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+                    .clickable { previewPath = null },
+                contentAlignment = Alignment.Center
+            ) {
+                val bmp = remember(preview) { BitmapFactory.decodeFile(preview) }
+                if (bmp != null) {
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = "预览",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
-private fun MessageBubble(message: Message, onDeleteImage: (Long) -> Unit = {}) {
+private fun MessageBubble(
+    message: Message,
+    onDeleteImage: (Long) -> Unit = {},
+    onPreview: (String) -> Unit = {}
+) {
     val context = LocalContext.current
     val isUser = message.role == "user"
     var showImageMenu by remember { mutableStateOf(false) }
@@ -428,7 +467,10 @@ private fun MessageBubble(message: Message, onDeleteImage: (Long) -> Unit = {}) 
                                     .heightIn(max = 220.dp)
                                     .clip(RoundedCornerShape(10.dp))
                                     .pointerInput(path) {
-                                        detectTapGestures(onLongPress = { showImageMenu = true })
+                                        detectTapGestures(
+                                            onTap = { onPreview(path) },
+                                            onLongPress = { showImageMenu = true }
+                                        )
                                     }
                             )
                             DropdownMenu(

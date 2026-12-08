@@ -38,6 +38,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import com.example.mybot.data.ApiClient
 import com.example.mybot.data.ChatTurn
+import com.example.mybot.data.ImageClient
 import com.example.mybot.data.Settings
 import com.example.mybot.data.SettingsRepository
 import kotlinx.coroutines.flow.first
@@ -83,6 +84,7 @@ fun SettingsScreen(repository: SettingsRepository, onOpenChat: () -> Unit) {
     var imageApiKey by remember { mutableStateOf("") }
     var testing by remember { mutableStateOf(false) }
     var lastReply by remember { mutableStateOf("") }
+    var drawingTest by remember { mutableStateOf(false) }
 
     // 通知权限（Android 13+）：授权完成后再执行真正的动作
     var pendingAction by remember { mutableStateOf("") }
@@ -178,6 +180,27 @@ fun SettingsScreen(repository: SettingsRepository, onOpenChat: () -> Unit) {
             modifier = Modifier.fillMaxWidth()
         ) {
             Text(if (testing) "测试中…" else "测试连接")
+        }
+
+
+        Button(
+            onClick = {
+                scope.launch {
+                    drawingTest = true
+                    val r = ImageClient.generate("a cute whale, cartoon style", imageApiKey.trim())
+                    r.onSuccess {
+                        Toast.makeText(context, "画图成功 ✅", Toast.LENGTH_SHORT).show()
+                    }
+                    r.onFailure { e ->
+                        Toast.makeText(context, "画图失败：${e.message}", Toast.LENGTH_LONG).show()
+                    }
+                    drawingTest = false
+                }
+            },
+            enabled = !drawingTest,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(if (drawingTest) "画图中…" else "测试画图")
         }
 
         Button(
