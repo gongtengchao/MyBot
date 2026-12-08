@@ -1,5 +1,12 @@
 package com.example.mybot
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -9,7 +16,17 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.mybot.data.ApiClient
@@ -18,20 +35,16 @@ import com.example.mybot.data.ChatTurn
 import com.example.mybot.data.Conversation
 import com.example.mybot.data.Message
 import com.example.mybot.data.SettingsRepository
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.delay
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.withStyle
+import java.io.ByteArrayOutputStream
+import java.io.File
 
 private const val PERSONA =
     "你是小鲸鱼，说话简短、温暖、口语化，偶尔用鲸鱼表情🐋。" +
             "把回答拆成 1~3 条短消息，每条不超过 30 字，条与条之间用 ||| 分隔，不要写序号。"
+
 @Composable
 fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
     val context = LocalContext.current
@@ -46,6 +59,12 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
     val conversations by dao.conversations().collectAsState(initial = emptyList())
     var showHistory by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<Conversation?>(null) }
+
+    // v0.4：已选中的图片
+    var pickedUri by remember { mutableStateOf<Uri?>(null) }
+    val pickImage = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri -> if (uri != null) pickedUri = uri }
 
     // 首次进入：没有会话就建一个「默认对话」
     LaunchedEffect(Unit) {
@@ -68,22 +87,39 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
     }
 
     fun send() {
-        val text = input.trim()
         val id = conversationId
+        val uri = pickedUri
+        val rawText = input.trim()
+        // 只发图不写字也允许
+        val text = if (rawText.isEmpty() && uri != null) "看一下这张图" else rawText
         if (text.isEmpty() || id == null || sending) return
         input = ""
+        pickedUri = null
+
         scope.launch {
             sending = true
             streamingText = ""
             try {
-                dao.insertMessage(Message(conversationId = id, role = "user", content = text))
+                // 先把图片落到 App 私有目录，再把路径存进消息
+                val imagePath = uri?.let { saveImageToFiles(context, it) }
+                val imageBase64 = imagePath?.let { fileToBase64(it) }
+
+                dao.insertMessage(
+                    Message(conversationId = id, role = "user", content = text, imagePath = imagePath)
+                )
                 if (dao.messagesOf(id).first().size == 1) {
                     dao.renameConversation(id, text.take(12))
                 }
 
                 val settings = repository.settings.first()
-                val history = listOf(ChatTurn("system", PERSONA)) +
+                val turns = listOf(ChatTurn("system", PERSONA)) +
                         dao.messagesOf(id).first().map { ChatTurn(it.role, it.content) }
+                // 把图片挂到最后一条（刚发的这条用户消息）上
+                val history = if (imageBase64 != null && turns.isNotEmpty()) {
+                    turns.dropLast(1) + turns.last().copy(imageBase64 = imageBase64)
+                } else {
+                    turns
+                }
 
                 var buffer = ""
                 ApiClient(settings).chatStream(history).collect { chunk ->
@@ -208,6 +244,7 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
                 }
             )
         }
+
         // 消息列表
         LazyColumn(
             state = listState,
@@ -229,11 +266,39 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
             }
         }
 
+        // 已选图片的缩略图预览
+        val uri = pickedUri
+        if (uri != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val bitmap = remember(uri) { loadScaledBitmap(context, uri, 300) }
+                if (bitmap != null) {
+                    Image(
+                        bitmap = bitmap.asImageBitmap(),
+                        contentDescription = "已选图片",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.size(64.dp).clip(RoundedCornerShape(8.dp))
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                TextButton(onClick = { pickedUri = null }) { Text("✕ 移除", fontSize = 13.sp) }
+            }
+        }
+
         // 输入栏
         Row(
             modifier = Modifier.fillMaxWidth().padding(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            IconButton(onClick = {
+                pickImage.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
+            }) {
+                Text("📷", fontSize = 22.sp)
+            }
             OutlinedTextField(
                 value = input,
                 onValueChange = { input = it },
@@ -264,11 +329,30 @@ private fun MessageBubble(message: Message) {
         ) {
             val contentColor = if (isUser) MaterialTheme.colorScheme.onPrimary
             else MaterialTheme.colorScheme.onSurfaceVariant
-            MarkdownText(
-                text = message.content,
-                color = contentColor,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-            )
+            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                // ★ 图片（如果有）
+                val path = message.imagePath
+                if (path != null) {
+                    val bmp = remember(path) { BitmapFactory.decodeFile(path) }
+                    if (bmp != null) {
+                        Image(
+                            bitmap = bmp.asImageBitmap(),
+                            contentDescription = "图片",
+                            contentScale = ContentScale.FillWidth,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 220.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                        )
+                        Spacer(Modifier.height(6.dp))
+                    }
+                }
+                MarkdownText(
+                    text = message.content,
+                    color = contentColor,
+                    modifier = Modifier
+                )
+            }
         }
     }
 }
@@ -329,3 +413,47 @@ private fun inlineStyled(src: String): AnnotatedString = buildAnnotatedString {
     }
 }
 
+/** 按需缩小加载，避免大图 OOM */
+private fun loadScaledBitmap(context: android.content.Context, uri: Uri, maxSize: Int): Bitmap? {
+    return try {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, bounds)
+        }
+        var sample = 1
+        while (bounds.outWidth / sample > maxSize || bounds.outHeight / sample > maxSize) {
+            sample *= 2
+        }
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        context.contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, opts)
+        }
+    } catch (e: Exception) {
+        null
+    }
+}
+
+/** 把选中的图缩到合适尺寸，存进 App 私有目录，返回绝对路径 */
+private fun saveImageToFiles(context: android.content.Context, uri: Uri): String? {
+    val bmp = loadScaledBitmap(context, uri, 1280) ?: return null
+    return try {
+        val dir = File(context.filesDir, "images").apply { mkdirs() }
+        val file = File(dir, "img_${System.currentTimeMillis()}.jpg")
+        file.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 85, it) }
+        file.absolutePath
+    } catch (e: Exception) {
+        null
+    }
+}
+
+/** 读取本地图片转 base64，塞给模型 */
+private fun fileToBase64(path: String): String? {
+    return try {
+        val bmp = BitmapFactory.decodeFile(path) ?: return null
+        val out = ByteArrayOutputStream()
+        bmp.compress(Bitmap.CompressFormat.JPEG, 80, out)
+        android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP)
+    } catch (e: Exception) {
+        null
+    }
+}

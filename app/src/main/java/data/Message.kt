@@ -22,5 +22,6 @@ data class Message(
     val conversationId: Long,
     val role: String,
     val content: String,
+    val imagePath: String? = null,
     val createdAt: Long = System.currentTimeMillis()
 )

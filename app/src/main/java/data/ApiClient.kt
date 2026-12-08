@@ -15,8 +15,12 @@ import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-/** 一轮对话：role 是 "user" 或 "assistant" */
-data class ChatTurn(val role: String, val content: String)
+/** 一轮对话：role 是 "user" 或 "assistant"；imageBase64 可选（多模态图片） */
+data class ChatTurn(
+    val role: String,
+    val content: String,
+    val imageBase64: String? = null
+)
 
 /** HTTP 错误（带状态码，方便判断该不该重试） */
 class ApiException(val code: Int, val detail: String) : Exception("HTTP $code: $detail")
@@ -35,10 +39,28 @@ class ApiClient(private val config: Settings) {
         val base = config.baseUrl.trim().trimEnd('/')
         val messagesJson = JSONArray()
         for (turn in history) {
-            messagesJson.put(JSONObject().apply {
+            val msg = JSONObject().apply {
                 put("role", turn.role)
-                put("content", turn.content)
-            })
+                val img = turn.imageBase64
+                if (img != null) {
+                    // 多模态：content 用数组 [ {text}, {image_url} ]
+                    put("content", JSONArray().apply {
+                        put(JSONObject().apply {
+                            put("type", "text")
+                            put("text", turn.content)
+                        })
+                        put(JSONObject().apply {
+                            put("type", "image_url")
+                            put("image_url", JSONObject().apply {
+                                put("url", "data:image/jpeg;base64,$img")
+                            })
+                        })
+                    })
+                } else {
+                    put("content", turn.content)
+                }
+            }
+            messagesJson.put(msg)
         }
         val payload = JSONObject().apply {
             put("model", config.model)
