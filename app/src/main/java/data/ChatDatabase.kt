@@ -7,7 +7,11 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-@Database(entities = [Conversation::class, Message::class], version = 2, exportSchema = false)
+@Database(
+    entities = [Conversation::class, Message::class, MemoryFact::class, ChatSummary::class, MessageVector::class],
+    version = 4,
+    exportSchema = false
+)
 abstract class ChatDatabase : RoomDatabase() {
 
     abstract fun chatDao(): ChatDao
@@ -22,13 +26,44 @@ abstract class ChatDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `memory_facts` (" +
+                            "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                            "`content` TEXT NOT NULL, " +
+                            "`createdAt` INTEGER NOT NULL)"
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `chat_summaries` (" +
+                            "`conversationId` INTEGER NOT NULL, " +
+                            "`content` TEXT NOT NULL, " +
+                            "`coveredUntilId` INTEGER NOT NULL, " +
+                            "`updatedAt` INTEGER NOT NULL, " +
+                            "PRIMARY KEY(`conversationId`))"
+                )
+            }
+        }
+
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `message_vectors` (" +
+                            "`messageId` INTEGER NOT NULL, " +
+                            "`conversationId` INTEGER NOT NULL, " +
+                            "`vector` BLOB NOT NULL, " +
+                            "PRIMARY KEY(`messageId`))"
+                )
+            }
+        }
+
         fun get(context: Context): ChatDatabase =
             INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     ChatDatabase::class.java,
                     "mybot.db"
-                ).addMigrations(MIGRATION_1_2).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build().also { INSTANCE = it }
             }
     }
 }

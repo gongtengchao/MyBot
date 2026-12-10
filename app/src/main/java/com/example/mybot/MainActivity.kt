@@ -44,6 +44,15 @@ import com.example.mybot.data.SettingsRepository
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.util.concurrent.TimeUnit
+import androidx.compose.foundation.layout.Row
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.sp
+import com.example.mybot.data.ChatDatabase
+import com.example.mybot.data.MemoryIndexer
+
+
 
 class MainActivity : ComponentActivity() {
     private var screenState by mutableStateOf("settings")
@@ -247,6 +256,59 @@ fun SettingsScreen(repository: SettingsRepository, onOpenChat: () -> Unit) {
             modifier = Modifier.fillMaxWidth()
         ) {
             Text("关闭每日提醒")
+        }
+        // ---------- 长期记忆 ----------
+        val dao = remember { ChatDatabase.get(context).chatDao() }
+        val facts by dao.facts().collectAsState(initial = emptyList())
+        Text("长期记忆", style = MaterialTheme.typography.titleMedium)
+        if (facts.isEmpty()) {
+            Text("还没记住什么，多聊几次就有了。", style = MaterialTheme.typography.bodySmall)
+        } else {
+            facts.forEach { f ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        f.content,
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    TextButton(onClick = { scope.launch { dao.deleteFact(f.id) } }) {
+                        Text("删除", fontSize = 13.sp)
+                    }
+                }
+            }
+            TextButton(onClick = { scope.launch { dao.clearFacts() } }) {
+                Text("清空全部记忆", fontSize = 13.sp)
+            }
+        }
+
+        var indexing by remember { mutableStateOf(false) }
+        var indexMsg by remember { mutableStateOf("") }
+        Button(
+            onClick = {
+                scope.launch {
+                    indexing = true
+                    indexMsg = "准备中…"
+                    try {
+                        val s = repository.settings.first()
+                        val n = MemoryIndexer.index(s.imageApiKey, dao) { done, total ->
+                            indexMsg = "已索引 $done / $total"
+                        }
+                        indexMsg = "完成：本次新增 $n 条，库里共 ${dao.vectorCount()} 条"
+                        Toast.makeText(context, "索引完成 🐋", Toast.LENGTH_SHORT).show()
+                    } catch (e: Exception) {
+                        indexMsg = "失败：${e.message}"
+                    } finally {
+                        indexing = false
+                    }
+                }
+            },
+            enabled = !indexing,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(if (indexing) "建立索引中…" else "建立记忆索引")
+        }
+        if (indexMsg.isNotBlank()) {
+            Text(indexMsg, fontSize = 12.sp)
         }
 
         if (lastReply.isNotBlank()) {

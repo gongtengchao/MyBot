@@ -41,6 +41,7 @@ import com.example.mybot.data.ChatDatabase
 import com.example.mybot.data.ChatTurn
 import com.example.mybot.data.Conversation
 import com.example.mybot.data.ImageClient
+import com.example.mybot.data.MemoryManager
 import com.example.mybot.data.Message
 import com.example.mybot.data.SettingsRepository
 import kotlinx.coroutines.delay
@@ -49,6 +50,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.io.ByteArrayOutputStream
 import java.io.File
+import com.example.mybot.data.MemoryIndexer
 
 private const val PERSONA =
     "你是小鲸鱼，说话简短、温暖、口语化，偶尔用鲸鱼表情🐋。" +
@@ -121,15 +123,30 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
                 val imageBase64 = imagePath?.let { fileToBase64(it) }
 
                 dao.insertMessage(
-                    Message(conversationId = id, role = "user", content = text, imagePath = imagePath)
+                    Message(
+                        conversationId = id,
+                        role = "user",
+                        content = text,
+                        imagePath = imagePath
+                    )
                 )
                 if (dao.messagesOf(id).first().size == 1) {
                     dao.renameConversation(id, text.take(12))
                 }
 
                 val settings = repository.settings.first()
-                val turns = listOf(ChatTurn("system", PERSONA)) +
-                        dao.messagesOf(id).first().map { ChatTurn(it.role, it.content) }
+                val summary = dao.summaryOf(id)
+                val recent = dao.messagesAfter(id, summary?.coveredUntilId ?: 0L, 60)
+                val recall = runCatching {
+                    MemoryManager.recall(
+                        settings.imageApiKey, dao, id, text,
+                        excludeIds = recent.map { it.id }.toSet()
+                    )
+                }.getOrNull().orEmpty()
+                val systemPrompt = MemoryManager.buildSystemPrompt(PERSONA, dao, id) +
+                        if (recall.isBlank()) "" else "\n\n$recall"
+                val turns = listOf(ChatTurn("system", systemPrompt)) +
+                        recent.map { ChatTurn(it.role, it.content) }
                 val history = if (imageBase64 != null && turns.isNotEmpty()) {
                     turns.dropLast(1) + turns.last().copy(imageBase64 = imageBase64)
                 } else {
@@ -159,6 +176,16 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
                         Message(conversationId = id, role = "assistant", content = rest)
                     )
                 }
+
+                launch {
+                    runCatching { MemoryManager.maybeCompact(settings, dao, id) }
+                        .getOrNull()?.let { n ->
+                            if (n > 0) {
+                                Toast.makeText(context, "已记住 $n 条关于你的事 🐋", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    runCatching { MemoryIndexer.index(settings.imageApiKey, dao) }
+                }
             } catch (e: Exception) {
                 dao.insertMessage(
                     Message(conversationId = id, role = "assistant", content = "（出错了：${e.message}）")
@@ -171,6 +198,7 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
     }
 
     fun startDraw(prompt: String) {
+
         val id = conversationId ?: return
         drawJob = scope.launch {
             drawing = true
@@ -219,7 +247,10 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
             TextButton(onClick = {
                 val cid = conversationId
                 if (cid != null) {
-                    scope.launch { dao.clearMessages(conversationId = cid) }
+                    scope.launch {
+                        dao.clearMessages(conversationId = cid)
+                        dao.deleteSummary(cid)
+                    }
                 }
             }) {
                 Text("清空${conversationId ?: "?"}", fontSize = 13.sp)
@@ -277,6 +308,7 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
                     TextButton(onClick = {
                         scope.launch {
                             dao.deleteConversation(deleting.id)
+                            dao.deleteSummary(deleting.id)
                             if (conversationId == deleting.id) {
                                 val rest = dao.conversations().first().firstOrNull()
                                 conversationId = rest?.id
