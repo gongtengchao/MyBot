@@ -51,6 +51,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.sp
 import com.example.mybot.data.ChatDatabase
 import com.example.mybot.data.MemoryIndexer
+import com.example.mybot.data.MemoryFact
+import androidx.compose.foundation.layout.imePadding
 
 
 
@@ -126,6 +128,7 @@ fun SettingsScreen(repository: SettingsRepository, onOpenChat: () -> Unit) {
         modifier = Modifier
             .fillMaxSize()
             .systemBarsPadding()
+            .imePadding()
             .verticalScroll(rememberScrollState())
             .padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -279,6 +282,30 @@ fun SettingsScreen(repository: SettingsRepository, onOpenChat: () -> Unit) {
             TextButton(onClick = { scope.launch { dao.clearFacts() } }) {
                 Text("清空全部记忆", fontSize = 13.sp)
             }
+        }
+
+        var newFact by remember { mutableStateOf("") }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = newFact,
+                onValueChange = { newFact = it },
+                label = { Text("手动加一条记忆") },
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(
+                enabled = newFact.isNotBlank(),
+                onClick = {
+                    val t = newFact.trim()
+                    if (t.isNotEmpty()) {
+                        scope.launch {
+                            dao.insertFact(MemoryFact(content = t))
+                            newFact = ""
+                            Toast.makeText(context, "已记住", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            ) { Text("添加") }
         }
 
         var indexing by remember { mutableStateOf(false) }

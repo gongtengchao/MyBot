@@ -250,6 +250,7 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
                     scope.launch {
                         dao.clearMessages(conversationId = cid)
                         dao.deleteSummary(cid)
+                        dao.clearVectors(cid)
                     }
                 }
             }) {
@@ -309,9 +310,11 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
                         scope.launch {
                             dao.deleteConversation(deleting.id)
                             dao.deleteSummary(deleting.id)
+                            dao.clearVectors(deleting.id)
                             if (conversationId == deleting.id) {
                                 val rest = dao.conversations().first().firstOrNull()
                                 conversationId = rest?.id
+
                                     ?: dao.insertConversation(Conversation(title = "新对话"))
                             }
                             pendingDelete = null
