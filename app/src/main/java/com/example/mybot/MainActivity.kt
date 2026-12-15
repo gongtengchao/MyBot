@@ -134,6 +134,28 @@ fun SettingsScreen(repository: SettingsRepository, onOpenChat: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Text("设置", style = MaterialTheme.typography.headlineSmall)
+        // 服务商预设：点一下自动填 Base URL 和模型名（Key 还是要自己填）
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = {
+                baseUrl = "https://api.deepseek.com/v1"
+                model = "deepseek-v4-flash"
+            }) { Text("DeepSeek", fontSize = 13.sp) }
+            TextButton(onClick = {
+                baseUrl = "https://api.siliconflow.cn/v1"
+                model = "deepseek-ai/DeepSeek-V3"
+            }) { Text("硅基流动", fontSize = 13.sp) }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = {
+                baseUrl = "https://api.moonshot.cn/v1"
+                model = "moonshot-v1-8k"
+            }) { Text("Kimi", fontSize = 13.sp) }
+            TextButton(onClick = {
+                baseUrl = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+                model = "qwen-plus"
+            }) { Text("通义千问", fontSize = 13.sp) }
+        }
+
 
         OutlinedTextField(
             value = baseUrl, onValueChange = { baseUrl = it },
