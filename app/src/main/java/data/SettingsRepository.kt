@@ -9,11 +9,21 @@ import kotlinx.coroutines.flow.map
 
 private val Context.dataStore by preferencesDataStore(name = "settings")
 
+/** 根据 Base URL 判断服务商；认不出返回空串 */
+fun providerOf(baseUrl: String): String = when {
+    baseUrl.contains("deepseek") -> "deepseek"
+    baseUrl.contains("siliconflow") -> "siliconflow"
+    baseUrl.contains("moonshot") -> "moonshot"
+    baseUrl.contains("dashscope") -> "dashscope"
+    else -> ""
+}
+
 data class Settings(
     val baseUrl: String = "",
     val apiKey: String = "",
     val model: String = "",
-    val imageApiKey: String = ""
+    val imageApiKey: String = "",
+    val providerKeys: Map<String, String> = emptyMap()
 )
 
 class SettingsRepository(private val context: Context) {
@@ -23,6 +33,10 @@ class SettingsRepository(private val context: Context) {
         val API_KEY = stringPreferencesKey("api_key")
         val MODEL = stringPreferencesKey("model")
         val IMAGE_API_KEY = stringPreferencesKey("image_api_key")
+        val KEY_DEEPSEEK = stringPreferencesKey("api_key_deepseek")
+        val KEY_SILICONFLOW = stringPreferencesKey("api_key_siliconflow")
+        val KEY_MOONSHOT = stringPreferencesKey("api_key_moonshot")
+        val KEY_DASHSCOPE = stringPreferencesKey("api_key_dashscope")
     }
 
     val settings: Flow<Settings> = context.dataStore.data.map { p ->
@@ -30,7 +44,13 @@ class SettingsRepository(private val context: Context) {
             baseUrl = p[Keys.BASE_URL] ?: "",
             apiKey = p[Keys.API_KEY] ?: "",
             model = p[Keys.MODEL] ?: "",
-            imageApiKey = p[Keys.IMAGE_API_KEY] ?: ""
+            imageApiKey = p[Keys.IMAGE_API_KEY] ?: "",
+            providerKeys = listOf(
+                "deepseek" to (p[Keys.KEY_DEEPSEEK] ?: ""),
+                "siliconflow" to (p[Keys.KEY_SILICONFLOW] ?: ""),
+                "moonshot" to (p[Keys.KEY_MOONSHOT] ?: ""),
+                "dashscope" to (p[Keys.KEY_DASHSCOPE] ?: "")
+            ).filter { it.second.isNotBlank() }.toMap()
         )
     }
 
@@ -41,5 +61,17 @@ class SettingsRepository(private val context: Context) {
             p[Keys.MODEL] = model
             p[Keys.IMAGE_API_KEY] = imageApiKey
         }
+    }
+
+    /** 把 key 记到对应服务商的槽位里，下次点预设能自动带出来 */
+    suspend fun saveKey(provider: String, key: String) {
+        val k = when (provider) {
+            "deepseek" -> Keys.KEY_DEEPSEEK
+            "siliconflow" -> Keys.KEY_SILICONFLOW
+            "moonshot" -> Keys.KEY_MOONSHOT
+            "dashscope" -> Keys.KEY_DASHSCOPE
+            else -> return
+        }
+        context.dataStore.edit { p -> p[k] = key }
     }
 }

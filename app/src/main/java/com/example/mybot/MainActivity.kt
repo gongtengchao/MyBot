@@ -53,6 +53,7 @@ import com.example.mybot.data.ChatDatabase
 import com.example.mybot.data.MemoryIndexer
 import com.example.mybot.data.MemoryFact
 import androidx.compose.foundation.layout.imePadding
+import com.example.mybot.data.providerOf
 
 
 
@@ -93,6 +94,7 @@ fun SettingsScreen(repository: SettingsRepository, onOpenChat: () -> Unit) {
     var apiKey by remember { mutableStateOf("") }
     var model by remember { mutableStateOf("") }
     var imageApiKey by remember { mutableStateOf("") }
+    var providerKeys by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var testing by remember { mutableStateOf(false) }
     var lastReply by remember { mutableStateOf("") }
     var drawingTest by remember { mutableStateOf(false) }
@@ -122,6 +124,15 @@ fun SettingsScreen(repository: SettingsRepository, onOpenChat: () -> Unit) {
         apiKey = s.apiKey
         model = s.model
         imageApiKey = s.imageApiKey
+        var keys = s.providerKeys
+        if (keys.isEmpty() && s.apiKey.isNotBlank()) {
+            val pv = providerOf(s.baseUrl)
+            if (pv.isNotEmpty()) {
+                repository.saveKey(pv, s.apiKey)
+                keys = mapOf(pv to s.apiKey)
+            }
+        }
+        providerKeys = keys
     }
 
     Column(
@@ -139,22 +150,27 @@ fun SettingsScreen(repository: SettingsRepository, onOpenChat: () -> Unit) {
             TextButton(onClick = {
                 baseUrl = "https://api.deepseek.com/v1"
                 model = "deepseek-v4-flash"
+                apiKey = providerKeys["deepseek"] ?: ""
             }) { Text("DeepSeek", fontSize = 13.sp) }
             TextButton(onClick = {
                 baseUrl = "https://api.siliconflow.cn/v1"
                 model = "deepseek-ai/DeepSeek-V3"
+                apiKey = providerKeys["siliconflow"] ?: ""
             }) { Text("硅基流动", fontSize = 13.sp) }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(onClick = {
                 baseUrl = "https://api.moonshot.cn/v1"
                 model = "moonshot-v1-8k"
+                apiKey = providerKeys["moonshot"] ?: ""
             }) { Text("Kimi", fontSize = 13.sp) }
             TextButton(onClick = {
                 baseUrl = "https://dashscope.aliyuncs.com/compatible-mode/v1"
                 model = "qwen-plus"
+                apiKey = providerKeys["dashscope"] ?: ""
             }) { Text("通义千问", fontSize = 13.sp) }
         }
+
 
 
         OutlinedTextField(
@@ -184,6 +200,7 @@ fun SettingsScreen(repository: SettingsRepository, onOpenChat: () -> Unit) {
                     repository.save(
                         baseUrl.trim(), apiKey.trim(), model.trim(), imageApiKey.trim()
                     )
+                    repository.saveKey(providerOf(baseUrl.trim()), apiKey.trim())
                     Toast.makeText(context, "已保存", Toast.LENGTH_SHORT).show()
                 }
             },
