@@ -135,6 +135,7 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
                 }
 
                 val settings = repository.settings.first()
+                val persona = settings.persona.ifBlank { PERSONA }
                 val summary = dao.summaryOf(id)
                 val recent = dao.messagesAfter(id, summary?.coveredUntilId ?: 0L, 60)
                 val recall = runCatching {
@@ -143,7 +144,7 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
                         excludeIds = recent.map { it.id }.toSet()
                     )
                 }.getOrNull().orEmpty()
-                val systemPrompt = MemoryManager.buildSystemPrompt(PERSONA, dao, id) +
+                val systemPrompt = MemoryManager.buildSystemPrompt(persona, dao, id) +
                         if (recall.isBlank()) "" else "\n\n$recall"
                 val turns = listOf(ChatTurn("system", systemPrompt)) +
                         recent.map { ChatTurn(it.role, it.content) }

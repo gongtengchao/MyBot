@@ -94,6 +94,7 @@ fun SettingsScreen(repository: SettingsRepository, onOpenChat: () -> Unit) {
     var apiKey by remember { mutableStateOf("") }
     var model by remember { mutableStateOf("") }
     var imageApiKey by remember { mutableStateOf("") }
+    var persona by remember { mutableStateOf("") }
     var providerKeys by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var testing by remember { mutableStateOf(false) }
     var lastReply by remember { mutableStateOf("") }
@@ -124,11 +125,13 @@ fun SettingsScreen(repository: SettingsRepository, onOpenChat: () -> Unit) {
         apiKey = s.apiKey
         model = s.model
         imageApiKey = s.imageApiKey
+        persona = s.persona
         var keys = s.providerKeys
         if (keys.isEmpty() && s.apiKey.isNotBlank()) {
             val pv = providerOf(s.baseUrl)
             if (pv.isNotEmpty()) {
                 repository.saveKey(pv, s.apiKey)
+                repository.savePersona(persona.trim())
                 keys = mapOf(pv to s.apiKey)
             }
         }
@@ -192,6 +195,13 @@ fun SettingsScreen(repository: SettingsRepository, onOpenChat: () -> Unit) {
             value = imageApiKey, onValueChange = { imageApiKey = it },
             label = { Text("画图 Key（硅基流动）") }, singleLine = true,
             modifier = Modifier.fillMaxWidth()
+        )
+        OutlinedTextField(
+            value = persona,
+            onValueChange = { persona = it },
+            label = { Text("人设（留空 = 默认小鲸鱼）") },
+            modifier = Modifier.fillMaxWidth(),
+            maxLines = 4
         )
 
         Button(

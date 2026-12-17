@@ -23,7 +23,8 @@ data class Settings(
     val apiKey: String = "",
     val model: String = "",
     val imageApiKey: String = "",
-    val providerKeys: Map<String, String> = emptyMap()
+    val providerKeys: Map<String, String> = emptyMap(),
+    val persona: String = ""
 )
 
 class SettingsRepository(private val context: Context) {
@@ -31,6 +32,7 @@ class SettingsRepository(private val context: Context) {
     private object Keys {
         val BASE_URL = stringPreferencesKey("base_url")
         val API_KEY = stringPreferencesKey("api_key")
+        val PERSONA = stringPreferencesKey("persona")
         val MODEL = stringPreferencesKey("model")
         val IMAGE_API_KEY = stringPreferencesKey("image_api_key")
         val KEY_DEEPSEEK = stringPreferencesKey("api_key_deepseek")
@@ -45,6 +47,7 @@ class SettingsRepository(private val context: Context) {
             apiKey = p[Keys.API_KEY] ?: "",
             model = p[Keys.MODEL] ?: "",
             imageApiKey = p[Keys.IMAGE_API_KEY] ?: "",
+            persona = p[Keys.PERSONA] ?: "",
             providerKeys = listOf(
                 "deepseek" to (p[Keys.KEY_DEEPSEEK] ?: ""),
                 "siliconflow" to (p[Keys.KEY_SILICONFLOW] ?: ""),
@@ -73,5 +76,8 @@ class SettingsRepository(private val context: Context) {
             else -> return
         }
         context.dataStore.edit { p -> p[k] = key }
+    }
+    suspend fun savePersona(text: String) {
+        context.dataStore.edit { p -> p[Keys.PERSONA] = text }
     }
 }
