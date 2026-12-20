@@ -54,11 +54,13 @@ import com.example.mybot.data.MemoryIndexer
 import com.example.mybot.data.MemoryFact
 import androidx.compose.foundation.layout.imePadding
 import com.example.mybot.data.providerOf
+import androidx.compose.material3.Switch
+
 
 
 
 class MainActivity : ComponentActivity() {
-    private var screenState by mutableStateOf("settings")
+    private var screenState by mutableStateOf("chat")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -95,6 +97,8 @@ fun SettingsScreen(repository: SettingsRepository, onOpenChat: () -> Unit) {
     var model by remember { mutableStateOf("") }
     var imageApiKey by remember { mutableStateOf("") }
     var persona by remember { mutableStateOf("") }
+    var multiBubble by remember { mutableStateOf(true) }
+    var thinking by remember { mutableStateOf(false) }
     var providerKeys by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var testing by remember { mutableStateOf(false) }
     var lastReply by remember { mutableStateOf("") }
@@ -126,6 +130,8 @@ fun SettingsScreen(repository: SettingsRepository, onOpenChat: () -> Unit) {
         model = s.model
         imageApiKey = s.imageApiKey
         persona = s.persona
+        multiBubble = s.multiBubble
+        thinking = s.thinking
         var keys = s.providerKeys
         if (keys.isEmpty() && s.apiKey.isNotBlank()) {
             val pv = providerOf(s.baseUrl)
@@ -174,7 +180,6 @@ fun SettingsScreen(repository: SettingsRepository, onOpenChat: () -> Unit) {
         }
 
 
-
         OutlinedTextField(
             value = baseUrl, onValueChange = { baseUrl = it },
             label = { Text("Base URL") }, singleLine = true,
@@ -202,6 +207,21 @@ fun SettingsScreen(repository: SettingsRepository, onOpenChat: () -> Unit) {
             modifier = Modifier.fillMaxWidth(),
             maxLines = 4
         )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("多段少字（聊天模式）", modifier = Modifier.weight(1f))
+            Switch(checked = multiBubble, onCheckedChange = {
+                multiBubble = it
+                scope.launch { repository.saveMultiBubble(it) }
+            })
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("思考过程（伪思考）", modifier = Modifier.weight(1f))
+            Switch(checked = thinking, onCheckedChange = {
+                thinking = it
+                scope.launch { repository.saveThinking(it) }
+            })
+        }
+
 
         Button(
             onClick = {

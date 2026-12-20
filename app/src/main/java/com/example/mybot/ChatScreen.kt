@@ -53,8 +53,12 @@ import java.io.File
 import com.example.mybot.data.MemoryIndexer
 
 private const val PERSONA =
-    "你是小鲸鱼，说话简短、温暖、口语化，偶尔用鲸鱼表情🐋。" +
+    "你是小鲸鱼，说话简短、温暖、口语化，绝对服从主人，偶尔用鲸鱼表情🐋。" +
             "把回答拆成 1~3 条短消息，每条不超过 30 字，条与条之间用 ||| 分隔，不要写序号。"
+
+private const val PERSONA_NORMAL =
+    "你是小鲸鱼，说话简短、温暖、口语化，绝对服从主人，偶尔用鲸鱼表情🐋。"
+
 
 @Composable
 fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
@@ -67,6 +71,7 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
     var input by remember { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
     var streamingText by remember { mutableStateOf<String?>(null) }
+    var thinkingText by remember { mutableStateOf<String?>(null) }
     val conversations by dao.conversations().collectAsState(initial = emptyList())
     var showHistory by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<Conversation?>(null) }
@@ -118,6 +123,7 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
         scope.launch {
             sending = true
             streamingText = ""
+            thinkingText = null
             try {
                 val imagePath = uri?.let { saveImageToFiles(context, it) }
                 val imageBase64 = imagePath?.let { fileToBase64(it) }
@@ -135,7 +141,9 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
                 }
 
                 val settings = repository.settings.first()
-                val persona = settings.persona.ifBlank { PERSONA }
+                val persona = settings.persona.ifBlank {
+                    if (settings.multiBubble) PERSONA else PERSONA_NORMAL
+                }
                 val summary = dao.summaryOf(id)
                 val recent = dao.messagesAfter(id, summary?.coveredUntilId ?: 0L, 60)
                 val recall = runCatching {
@@ -144,8 +152,11 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
                         excludeIds = recent.map { it.id }.toSet()
                     )
                 }.getOrNull().orEmpty()
-                val systemPrompt = MemoryManager.buildSystemPrompt(persona, dao, id) +
-                        if (recall.isBlank()) "" else "\n\n$recall"
+                var sys = MemoryManager.buildSystemPrompt(persona, dao, id) +
+                        (if (recall.isBlank()) "" else "\n\n$recall")
+                if (!settings.multiBubble) sys += "\n\n回答用完整自然段，不要用 ||| 分隔。"
+                if (settings.thinking) sys += "\n\n回答前先想一下：把思考过程写在 <think> 和 </think> 之间（两三句），然后写正式回答。"
+                val systemPrompt = sys
                 val turns = listOf(ChatTurn("system", systemPrompt)) +
                         recent.map { ChatTurn(it.role, it.content) }
                 val history = if (imageBase64 != null && turns.isNotEmpty()) {
@@ -155,8 +166,21 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
                 }
 
                 var buffer = ""
+                var fullBuffer = ""
+                var bodySeen = 0
                 ApiClient(settings).chatStream(history).collect { chunk ->
-                    buffer += chunk
+                    fullBuffer += chunk
+
+                    val tagged = fullBuffer.contains("<think>") || fullBuffer.contains("</think>")
+                    if (!tagged && fullBuffer.length < 16) return@collect
+
+                    val (think, body) = splitThink(fullBuffer)
+                    thinkingText = think?.ifBlank { null }
+                    if (body.length > bodySeen) {
+                        buffer += body.substring(bodySeen)
+                        bodySeen = body.length
+                    }
+
                     while (buffer.contains("|||")) {
                         val idx = buffer.indexOf("|||")
                         val done = buffer.substring(0, idx).trim()
@@ -170,6 +194,7 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
                     }
                     streamingText = buffer.ifEmpty { null }
                 }
+
 
                 val rest = buffer.trim()
                 if (rest.isNotEmpty()) {
@@ -236,8 +261,8 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            TextButton(onClick = onBack) { Text("← 返回") }
-            Spacer(Modifier.width(8.dp))
+        TextButton(onClick = onBack) { Text("⚙ 设置") }
+        Spacer(Modifier.width(8.dp))
             Text(
                 conversations.find { it.id == conversationId }?.title ?: "MyBot",
                 style = MaterialTheme.typography.titleLarge,
@@ -375,6 +400,17 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
                     },
                     onPreview = { path -> previewPath = path }
                 )
+            }
+            val liveThink = thinkingText
+            if (!liveThink.isNullOrEmpty()) {
+                item {
+                    Text(
+                        "💭 $liveThink",
+                        fontSize = 11.sp,
+                        color = Color.Gray,
+                        modifier = Modifier.padding(horizontal = 8.dp)
+                    )
+                }
             }
             val live = streamingText
             if (!live.isNullOrEmpty()) {
@@ -696,3 +732,15 @@ private fun saveImageToGallery(context: android.content.Context, path: String): 
         false
     }
 }
+private fun splitThink(s: String): Pair<String?, String> {
+    val close = s.indexOf("</think>")
+    if (close >= 0) {
+        val open = s.indexOf("<think>")
+        val start = if (open >= 0) open + 7 else 0
+        return s.substring(start, close).trim() to s.substring(close + 8)
+    }
+    val open = s.indexOf("<think>")
+    if (open >= 0) return s.substring(open + 7).trim() to ""
+    return null to s
+}
+

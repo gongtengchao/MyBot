@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import androidx.datastore.preferences.core.booleanPreferencesKey
 
 private val Context.dataStore by preferencesDataStore(name = "settings")
 
@@ -24,7 +25,9 @@ data class Settings(
     val model: String = "",
     val imageApiKey: String = "",
     val providerKeys: Map<String, String> = emptyMap(),
-    val persona: String = ""
+    val persona: String = "",
+    val multiBubble: Boolean = true,
+    val thinking: Boolean = false
 )
 
 class SettingsRepository(private val context: Context) {
@@ -39,6 +42,8 @@ class SettingsRepository(private val context: Context) {
         val KEY_SILICONFLOW = stringPreferencesKey("api_key_siliconflow")
         val KEY_MOONSHOT = stringPreferencesKey("api_key_moonshot")
         val KEY_DASHSCOPE = stringPreferencesKey("api_key_dashscope")
+        val MULTI_BUBBLE = booleanPreferencesKey("multi_bubble")
+        val THINKING = booleanPreferencesKey("thinking")
     }
 
     val settings: Flow<Settings> = context.dataStore.data.map { p ->
@@ -48,6 +53,8 @@ class SettingsRepository(private val context: Context) {
             model = p[Keys.MODEL] ?: "",
             imageApiKey = p[Keys.IMAGE_API_KEY] ?: "",
             persona = p[Keys.PERSONA] ?: "",
+            multiBubble = p[Keys.MULTI_BUBBLE] ?: true,
+            thinking = p[Keys.THINKING] ?: false,
             providerKeys = listOf(
                 "deepseek" to (p[Keys.KEY_DEEPSEEK] ?: ""),
                 "siliconflow" to (p[Keys.KEY_SILICONFLOW] ?: ""),
@@ -79,5 +86,13 @@ class SettingsRepository(private val context: Context) {
     }
     suspend fun savePersona(text: String) {
         context.dataStore.edit { p -> p[Keys.PERSONA] = text }
+    }
+
+    suspend fun saveMultiBubble(on: Boolean) {
+        context.dataStore.edit { p -> p[Keys.MULTI_BUBBLE] = on }
+    }
+
+    suspend fun saveThinking(on: Boolean) {
+        context.dataStore.edit { p -> p[Keys.THINKING] = on }
     }
 }
