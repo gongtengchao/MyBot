@@ -131,7 +131,6 @@ fun SettingsScreen(repository: SettingsRepository, onOpenChat: () -> Unit) {
             val pv = providerOf(s.baseUrl)
             if (pv.isNotEmpty()) {
                 repository.saveKey(pv, s.apiKey)
-                repository.savePersona(persona.trim())
                 keys = mapOf(pv to s.apiKey)
             }
         }
@@ -211,6 +210,7 @@ fun SettingsScreen(repository: SettingsRepository, onOpenChat: () -> Unit) {
                         baseUrl.trim(), apiKey.trim(), model.trim(), imageApiKey.trim()
                     )
                     repository.saveKey(providerOf(baseUrl.trim()), apiKey.trim())
+                    repository.savePersona(persona.trim())
                     Toast.makeText(context, "已保存", Toast.LENGTH_SHORT).show()
                 }
             },
