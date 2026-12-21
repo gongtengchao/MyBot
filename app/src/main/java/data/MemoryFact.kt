@@ -7,5 +7,6 @@ import androidx.room.PrimaryKey
 data class MemoryFact(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val content: String,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val conversationId: Long = 0
 )

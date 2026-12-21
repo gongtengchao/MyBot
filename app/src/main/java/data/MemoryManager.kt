@@ -8,14 +8,14 @@ object MemoryManager {
     private const val TOP_K = 3
     private const val MIN_SCORE = 0.5f
 
-    /** 拼 system prompt：人设 + 前情摘要 + 长期事实 */
+    /** 拼 system prompt：人设 + 前情摘要 + 这个对话的长期事实 */
     suspend fun buildSystemPrompt(persona: String, dao: ChatDao, conversationId: Long): String {
         val sb = StringBuilder(persona)
         val summary = dao.summaryOf(conversationId)?.content
         if (!summary.isNullOrBlank()) {
             sb.append("\n\n【前情摘要】\n").append(summary)
         }
-        val facts = dao.allFacts()
+        val facts = dao.factsOf(conversationId)
         if (facts.isNotEmpty()) {
             sb.append("\n\n【关于用户的长期记忆】\n")
             facts.take(MAX_FACTS).forEach { sb.append("- ").append(it.content).append('\n') }
@@ -34,7 +34,7 @@ object MemoryManager {
         val transcript = batch.joinToString("\n") { m ->
             (if (m.role == "user") "用户：" else "小鲸鱼：") + m.content
         }
-        val instruction = "你在帮 AI 助手整理长期记忆。根据下面的对话，严格按这个格式输出两段：\n" +
+        val instruction = "你在帮 AI 助手整理这段对话的记忆。根据下面的对话，严格按这个格式输出两段：\n" +
                 "【摘要】用 3~5 句中文概括发生了什么、用户在做什么、情绪状态，不要复述寒暄。\n" +
                 "【事实】只写值得长期记住的用户信息（身份、偏好、习惯、在做的项目），每行一条以 - 开头；没有就写「无」。"
 
@@ -56,13 +56,13 @@ object MemoryManager {
             )
         )
 
-        val existing = dao.allFacts().map { it.content }.toSet()
+        val existing = dao.factsOf(conversationId).map { it.content }.toSet()
         val newFacts = factsPart?.lines()
             ?.map { it.trim().removePrefix("-").trim() }
             ?.filter { it.length in 2..60 && it != "无" && it !in existing }
             ?.take(5)
             ?: emptyList()
-        newFacts.forEach { dao.insertFact(MemoryFact(content = it)) }
+        newFacts.forEach { dao.insertFact(MemoryFact(content = it, conversationId = conversationId)) }
         return newFacts.size
     }
 

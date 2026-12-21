@@ -313,51 +313,6 @@ fun SettingsScreen(repository: SettingsRepository, onOpenChat: () -> Unit) {
         }
         // ---------- 长期记忆 ----------
         val dao = remember { ChatDatabase.get(context).chatDao() }
-        val facts by dao.facts().collectAsState(initial = emptyList())
-        Text("长期记忆", style = MaterialTheme.typography.titleMedium)
-        if (facts.isEmpty()) {
-            Text("还没记住什么，多聊几次就有了。", style = MaterialTheme.typography.bodySmall)
-        } else {
-            facts.forEach { f ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        f.content,
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    TextButton(onClick = { scope.launch { dao.deleteFact(f.id) } }) {
-                        Text("删除", fontSize = 13.sp)
-                    }
-                }
-            }
-            TextButton(onClick = { scope.launch { dao.clearFacts() } }) {
-                Text("清空全部记忆", fontSize = 13.sp)
-            }
-        }
-
-        var newFact by remember { mutableStateOf("") }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
-                value = newFact,
-                onValueChange = { newFact = it },
-                label = { Text("手动加一条记忆") },
-                singleLine = true,
-                modifier = Modifier.weight(1f)
-            )
-            TextButton(
-                enabled = newFact.isNotBlank(),
-                onClick = {
-                    val t = newFact.trim()
-                    if (t.isNotEmpty()) {
-                        scope.launch {
-                            dao.insertFact(MemoryFact(content = t))
-                            newFact = ""
-                            Toast.makeText(context, "已记住", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                }
-            ) { Text("添加") }
-        }
 
         var indexing by remember { mutableStateOf(false) }
         var indexMsg by remember { mutableStateOf("") }

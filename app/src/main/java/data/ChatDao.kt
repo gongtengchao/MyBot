@@ -54,6 +54,12 @@ interface ChatDao {
     @Query("SELECT * FROM memory_facts ORDER BY createdAt DESC")
     suspend fun allFacts(): List<MemoryFact>
 
+    @Query("SELECT * FROM memory_facts WHERE conversationId = :conversationId ORDER BY createdAt DESC")
+    suspend fun factsOf(conversationId: Long): List<MemoryFact>
+
+    @Query("DELETE FROM memory_facts WHERE conversationId = :conversationId")
+    suspend fun clearFactsOf(conversationId: Long)
+
     @Insert
     suspend fun insertFact(fact: MemoryFact): Long
 

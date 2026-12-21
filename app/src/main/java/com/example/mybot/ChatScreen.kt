@@ -31,6 +31,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -41,6 +42,7 @@ import com.example.mybot.data.ChatDatabase
 import com.example.mybot.data.ChatTurn
 import com.example.mybot.data.Conversation
 import com.example.mybot.data.ImageClient
+import com.example.mybot.data.MemoryFact
 import com.example.mybot.data.MemoryManager
 import com.example.mybot.data.Message
 import com.example.mybot.data.SettingsRepository
@@ -65,6 +67,7 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val dao = remember { ChatDatabase.get(context).chatDao() }
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
 
     var conversationId by remember { mutableStateOf<Long?>(null) }
     var messages by remember { mutableStateOf<List<Message>>(emptyList()) }
@@ -75,8 +78,9 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
     val conversations by dao.conversations().collectAsState(initial = emptyList())
     val currentMode = conversations.find { it.id == conversationId }?.mode ?: "normal"
     val currentThinking = conversations.find { it.id == conversationId }?.thinking == true
-    var showHistory by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<Conversation?>(null) }
+    var showMemory by remember { mutableStateOf(false) }
+    var memoryFacts by remember { mutableStateOf<List<MemoryFact>>(emptyList()) }
 
     // v0.4：已选中的图片
     var pickedUri by remember { mutableStateOf<Uri?>(null) }
@@ -167,9 +171,8 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
                 }
                 if (mode != "chat") sys += "\n\n回答用完整自然段，不要用 ||| 分隔。"
                 val thinkOn = conversations.find { it.id == id }?.thinking == true
-                if (mode == "normal" && thinkOn) sys += "\n\n回答前先想一下：把思考过程写在 <think> 和 </think> 之间（两三句），然后写正式回答。"
+                if (mode == "normal" && thinkOn) sys += "\n\n回答前必须先思考：把思考过程写在 <think> 和 </think> 之间（两三句），再另起一行写正式回答。格式必须是：<think>……</think> 换行 正式回答。不要省略 <think> 标签。\n示例：\n用户：你好\n<think>主人在打招呼，我简短回一句。</think>\n主人你好呀 🐋\n每一轮都必须这样，不要只在第一句写。"
                 val systemPrompt = sys
-                Toast.makeText(context, if (systemPrompt.contains("<think>")) "提示词里有思考指令 ✓" else "提示词里没有思考指令 ✗", Toast.LENGTH_SHORT).show()
                 val turns = listOf(ChatTurn("system", systemPrompt)) +
                         recent.map { ChatTurn(it.role, it.content) }
                 val history = if (imageBase64 != null && turns.isNotEmpty()) {
@@ -269,73 +272,21 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
-    Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-        TextButton(onClick = onBack) { Text("⚙ 设置") }
-        Spacer(Modifier.width(8.dp))
-        Text(
-            conversations.find { it.id == conversationId }?.title ?: "MyBot",
-            style = MaterialTheme.typography.titleLarge,
-            maxLines = 1
-        )
-        if (currentMode == "chat") {
-            Text("纯聊天", fontSize = 11.sp, color = Color.Gray)
-        }
-        TextButton(onClick = { showHistory = true }) { Text("历史", fontSize = 13.sp) }
-            Spacer(Modifier.weight(1f))
-            TextButton(onClick = {
-                val cid = conversationId
-                if (cid != null) {
-                    scope.launch {
-                        dao.clearMessages(conversationId = cid)
-                        dao.deleteSummary(cid)
-                        dao.clearVectors(cid)
-                    }
-                }
-            }) {
-                Text("清空${conversationId ?: "?"}", fontSize = 13.sp)
-            }
-        }
-        if (showHistory) {
-            AlertDialog(
-                onDismissRequest = { showHistory = false },
-                title = { Text("历史对话") },
-                text = {
-                    Column {
-                        conversations.forEach { c ->
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                TextButton(
-                                    onClick = {
-                                        conversationId = c.id
-                                        showHistory = false
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Text(
-                                        if (c.mode == "chat") "${c.title}（纯聊天）" else c.title,
-                                        maxLines = 1
-                                    )
-                                }
-                                TextButton(onClick = {
-                                    showHistory = false
-                                    pendingDelete = c
-                                }) { Text("✕") }
-                            }
-                        }
-                    }
-                },
-                confirmButton = {
-                    Row {
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            ModalDrawerSheet {
+                Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+                    Text("对话", style = MaterialTheme.typography.titleLarge)
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextButton(onClick = {
                             scope.launch {
                                 val newId = dao.insertConversation(
                                     Conversation(title = "对话 ${conversations.size + 1}", mode = "normal")
                                 )
                                 conversationId = newId
-                                showHistory = false
+                                drawerState.close()
                             }
                         }) { Text("＋ 普通", fontSize = 13.sp) }
                         TextButton(onClick = {
@@ -344,177 +295,276 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
                                     Conversation(title = "纯聊天 ${conversations.size + 1}", mode = "chat")
                                 )
                                 conversationId = newId
-                                showHistory = false
+                                drawerState.close()
                             }
                         }) { Text("＋ 纯聊天", fontSize = 13.sp) }
                     }
-                },
-                dismissButton = {
-                    TextButton(onClick = { showHistory = false }) { Text("关闭") }
-                }
-            )
-        }
-
-        val deleting = pendingDelete
-        if (deleting != null) {
-            AlertDialog(
-                onDismissRequest = { pendingDelete = null },
-                title = { Text("删除对话") },
-                text = { Text("删除「${deleting.title}」？消息会一起删掉，不能恢复。") },
-                confirmButton = {
-                    TextButton(onClick = {
-                        scope.launch {
-                            dao.deleteConversation(deleting.id)
-                            dao.deleteSummary(deleting.id)
-                            dao.clearVectors(deleting.id)
-                            if (conversationId == deleting.id) {
-                                val rest = dao.conversations().first().firstOrNull()
-                                conversationId = rest?.id
-
-                                    ?: dao.insertConversation(Conversation(title = "新对话"))
+                    Spacer(Modifier.height(8.dp))
+                    LazyColumn(modifier = Modifier.weight(1f)) {
+                        items(conversations, key = { it.id }) { c ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(
+                                    onClick = {
+                                        conversationId = c.id
+                                        scope.launch { drawerState.close() }
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(
+                                        if (c.mode == "chat") "${c.title}（纯聊天）" else c.title,
+                                        maxLines = 1
+                                    )
+                                }
+                                TextButton(onClick = { pendingDelete = c }) { Text("✕") }
                             }
-                            pendingDelete = null
                         }
-                    }) { Text("删除") }
-                },
-                dismissButton = {
-                    TextButton(onClick = { pendingDelete = null }) { Text("取消") }
-                }
-            )
-        }
-
-        // 画图对话框
-        if (showDrawDialog) {
-            AlertDialog(
-                onDismissRequest = { showDrawDialog = false },
-                title = { Text("画点什么 🎨") },
-                text = {
-                    OutlinedTextField(
-                        value = drawPrompt,
-                        onValueChange = { drawPrompt = it },
-                        placeholder = { Text("例如：一只戴帽子的鲸鱼，卡通风格") },
-                        maxLines = 3
-                    )
-                },
-                confirmButton = {
-                    TextButton(
-                        enabled = drawPrompt.isNotBlank(),
-                        onClick = {
-                            val p = drawPrompt.trim()
-                            showDrawDialog = false
-                            drawPrompt = ""
-                            startDraw(p)
-                        }
-                    ) { Text("开始画") }
-                },
-                dismissButton = {
-                    TextButton(onClick = { showDrawDialog = false }) { Text("取消") }
-                }
-            )
-        }
-
-        // 消息列表
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            items(messages, key = { it.id }) { msg ->
-                MessageBubble(
-                    message = msg,
-                    onDeleteImage = { id ->
-                        scope.launch {
-                            msg.imagePath?.let { File(it).delete() }
-                            dao.clearImagePath(id)
-                        }
-                    },
-                    onPreview = { path -> previewPath = path }
-                )
-            }
-            val liveThink = thinkingText
-            if (!liveThink.isNullOrEmpty()) {
-                item {
-                    Text(
-                        "💭 $liveThink",
-                        fontSize = 11.sp,
-                        color = Color.Gray,
-                        modifier = Modifier.padding(horizontal = 8.dp)
-                    )
-                }
-            }
-            val live = streamingText
-            if (!live.isNullOrEmpty()) {
-                item {
-                    MessageBubble(
-                        Message(id = -1, conversationId = 0, role = "assistant", content = live)
-                    )
-                }
-            } else if (sending) {
-                item { Text("正在输入…", fontSize = 12.sp, modifier = Modifier.padding(8.dp)) }
-            } else if (drawing) {
-                item {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("正在画…🎨", fontSize = 12.sp, modifier = Modifier.padding(8.dp))
-                        TextButton(onClick = { drawJob?.cancel() }) { Text("取消", fontSize = 13.sp) }
                     }
                 }
             }
         }
-
-        // 已选图片的缩略图预览
-        val uri = pickedUri
-        if (uri != null) {
+    ) {
+        Column(modifier = Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 4.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val bitmap = remember(uri) { loadScaledBitmap(context, uri, 300) }
-                if (bitmap != null) {
-                    Image(
-                        bitmap = bitmap.asImageBitmap(),
-                        contentDescription = "已选图片",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.size(64.dp).clip(RoundedCornerShape(8.dp))
-                    )
-                }
+                TextButton(onClick = onBack) { Text("⚙ 设置") }
                 Spacer(Modifier.width(8.dp))
-                TextButton(onClick = { pickedUri = null }) { Text("✕ 移除", fontSize = 13.sp) }
-            }
-        }
-
-        // 输入栏
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(onClick = {
-                pickImage.launch(
-                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                Text(
+                    conversations.find { it.id == conversationId }?.title ?: "MyBot",
+                    style = MaterialTheme.typography.titleLarge,
+                    maxLines = 1
                 )
-            }) {
-                Text("📷", fontSize = 22.sp)
-            }
-            IconButton(onClick = { showDrawDialog = true }) {
-                Text("🎨", fontSize = 22.sp)
-            }
-            if (currentMode == "normal") {
+                if (currentMode == "chat") {
+                    Text("纯聊天", fontSize = 11.sp, color = Color.Gray)
+                }
+                TextButton(onClick = { scope.launch { drawerState.open() } }) { Text("☰", fontSize = 18.sp) }
                 TextButton(onClick = {
                     val cid = conversationId
                     if (cid != null) {
-                        scope.launch { dao.setThinking(cid, !currentThinking) }
+                        scope.launch {
+                            memoryFacts = dao.factsOf(cid)
+                            showMemory = true
+                        }
                     }
-                }) { Text(if (currentThinking) "💭 开" else "💭 关", fontSize = 12.sp) }
+                }) { Text("🧠", fontSize = 14.sp) }
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = {
+                    val cid = conversationId
+                    if (cid != null) {
+                        scope.launch {
+                            dao.clearMessages(conversationId = cid)
+                            dao.deleteSummary(cid)
+                            dao.clearVectors(cid)
+                            dao.clearFactsOf(cid)
+                        }
+                    }
+                }) {
+                    Text("清空${conversationId ?: "?"}", fontSize = 13.sp)
+                }
             }
-            OutlinedTextField(
-                value = input,
-                onValueChange = { input = it },
-                modifier = Modifier.weight(1f),
-                placeholder = { Text("说点什么…") },
-                maxLines = 4
-            )
-            Spacer(Modifier.width(8.dp))
-            Button(onClick = { send() }, enabled = !sending && conversationId != null) {
-                Text("发送")
+
+            if (showMemory) {
+                AlertDialog(
+                    onDismissRequest = { showMemory = false },
+                    title = { Text("这个对话的记忆") },
+                    text = {
+                        Column {
+                            if (memoryFacts.isEmpty()) {
+                                Text("还没有记住什么，多聊几次就有了。")
+                            } else {
+                                memoryFacts.forEach { f ->
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(f.content, modifier = Modifier.weight(1f))
+                                        TextButton(onClick = {
+                                            scope.launch {
+                                                dao.deleteFact(f.id)
+                                                memoryFacts = dao.factsOf(conversationId ?: 0L)
+                                            }
+                                        }) { Text("删除", fontSize = 12.sp) }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { showMemory = false }) { Text("关闭") }
+                    }
+                )
+            }
+
+            val deleting = pendingDelete
+            if (deleting != null) {
+                AlertDialog(
+                    onDismissRequest = { pendingDelete = null },
+                    title = { Text("删除对话") },
+                    text = { Text("删除「${deleting.title}」？消息会一起删掉，不能恢复。") },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            scope.launch {
+                                dao.deleteConversation(deleting.id)
+                                dao.deleteSummary(deleting.id)
+                                dao.clearVectors(deleting.id)
+                                dao.clearFactsOf(deleting.id)
+                                if (conversationId == deleting.id) {
+                                    val rest = dao.conversations().first().firstOrNull()
+                                    conversationId = rest?.id
+                                        ?: dao.insertConversation(Conversation(title = "新对话"))
+                                }
+                                pendingDelete = null
+                            }
+                        }) { Text("删除") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { pendingDelete = null }) { Text("取消") }
+                    }
+                )
+            }
+
+            // 画图对话框
+            if (showDrawDialog) {
+                AlertDialog(
+                    onDismissRequest = { showDrawDialog = false },
+                    title = { Text("画点什么 🎨") },
+                    text = {
+                        OutlinedTextField(
+                            value = drawPrompt,
+                            onValueChange = { drawPrompt = it },
+                            placeholder = { Text("例如：一只戴帽子的鲸鱼，卡通风格") },
+                            maxLines = 3
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(
+                            enabled = drawPrompt.isNotBlank(),
+                            onClick = {
+                                val p = drawPrompt.trim()
+                                showDrawDialog = false
+                                drawPrompt = ""
+                                startDraw(p)
+                            }
+                        ) { Text("开始画") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showDrawDialog = false }) { Text("取消") }
+                    }
+                )
+            }
+
+            // 消息列表
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (messages.isEmpty() && !sending) {
+                    item {
+                        Text(
+                            "🐋 和小鲸鱼说点什么吧",
+                            fontSize = 14.sp,
+                            color = Color.Gray,
+                            modifier = Modifier.fillMaxWidth().padding(top = 120.dp),
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+                items(messages, key = { it.id }) { msg ->
+                    MessageBubble(
+                        message = msg,
+                        onDeleteImage = { id ->
+                            scope.launch {
+                                msg.imagePath?.let { File(it).delete() }
+                                dao.clearImagePath(id)
+                            }
+                        },
+                        onPreview = { path -> previewPath = path }
+                    )
+                }
+                val liveThink = thinkingText
+                if (!liveThink.isNullOrEmpty()) {
+                    item {
+                        Text(
+                            "💭 $liveThink",
+                            fontSize = 11.sp,
+                            color = Color.Gray,
+                            modifier = Modifier.padding(horizontal = 8.dp)
+                        )
+                    }
+                }
+                val live = streamingText
+                if (!live.isNullOrEmpty()) {
+                    item {
+                        MessageBubble(
+                            Message(id = -1, conversationId = 0, role = "assistant", content = live)
+                        )
+                    }
+                } else if (sending) {
+                    item { Text("正在输入…", fontSize = 12.sp, modifier = Modifier.padding(8.dp)) }
+                } else if (drawing) {
+                    item {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("正在画…🎨", fontSize = 12.sp, modifier = Modifier.padding(8.dp))
+                            TextButton(onClick = { drawJob?.cancel() }) { Text("取消", fontSize = 13.sp) }
+                        }
+                    }
+                }
+            }
+
+            // 已选图片的缩略图预览
+            val uri = pickedUri
+            if (uri != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val bitmap = remember(uri) { loadScaledBitmap(context, uri, 300) }
+                    if (bitmap != null) {
+                        Image(
+                            bitmap = bitmap.asImageBitmap(),
+                            contentDescription = "已选图片",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(64.dp).clip(RoundedCornerShape(8.dp))
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    TextButton(onClick = { pickedUri = null }) { Text("✕ 移除", fontSize = 13.sp) }
+                }
+            }
+
+            // 输入栏
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = {
+                    pickImage.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                }) {
+                    Text("📷", fontSize = 22.sp)
+                }
+                IconButton(onClick = { showDrawDialog = true }) {
+                    Text("🎨", fontSize = 22.sp)
+                }
+                if (currentMode == "normal") {
+                    TextButton(onClick = {
+                        val cid = conversationId
+                        if (cid != null) {
+                            scope.launch { dao.setThinking(cid, !currentThinking) }
+                        }
+                    }) { Text(if (currentThinking) "💭 开" else "💭 关", fontSize = 12.sp) }
+                }
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = { input = it },
+                    modifier = Modifier.weight(1f),
+                    placeholder = { Text("说点什么…") },
+                    maxLines = 4
+                )
+                Spacer(Modifier.width(8.dp))
+                Button(onClick = { send() }, enabled = !sending && conversationId != null) {
+                    Text("发送")
+                }
             }
         }
     }
@@ -781,4 +831,3 @@ private fun splitThink(s: String): Pair<String?, String> {
     if (open >= 0) return s.substring(open + 7).trim() to ""
     return null to s
 }
-
