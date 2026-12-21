@@ -73,6 +73,8 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
     var streamingText by remember { mutableStateOf<String?>(null) }
     var thinkingText by remember { mutableStateOf<String?>(null) }
     val conversations by dao.conversations().collectAsState(initial = emptyList())
+    val currentMode = conversations.find { it.id == conversationId }?.mode ?: "normal"
+    val currentThinking = conversations.find { it.id == conversationId }?.thinking == true
     var showHistory by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<Conversation?>(null) }
 
@@ -141,22 +143,33 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
                 }
 
                 val settings = repository.settings.first()
+                val mode = conversations.find { it.id == id }?.mode ?: "normal"
                 val persona = settings.persona.ifBlank {
-                    if (settings.multiBubble) PERSONA else PERSONA_NORMAL
+                    if (mode == "chat") PERSONA else PERSONA_NORMAL
                 }
-                val summary = dao.summaryOf(id)
-                val recent = dao.messagesAfter(id, summary?.coveredUntilId ?: 0L, 60)
-                val recall = runCatching {
+                val recent = if (mode == "chat") {
+                    dao.messagesOf(id).first().takeLast(60)
+                } else {
+                    val summary = dao.summaryOf(id)
+                    dao.messagesAfter(id, summary?.coveredUntilId ?: 0L, 60)
+                }
+                val recall = if (mode == "chat") "" else runCatching {
                     MemoryManager.recall(
                         settings.imageApiKey, dao, id, text,
                         excludeIds = recent.map { it.id }.toSet()
                     )
                 }.getOrNull().orEmpty()
-                var sys = MemoryManager.buildSystemPrompt(persona, dao, id) +
-                        (if (recall.isBlank()) "" else "\n\n$recall")
-                if (!settings.multiBubble) sys += "\n\n回答用完整自然段，不要用 ||| 分隔。"
-                if (settings.thinking) sys += "\n\n回答前先想一下：把思考过程写在 <think> 和 </think> 之间（两三句），然后写正式回答。"
+                var sys = if (mode == "chat") {
+                    persona
+                } else {
+                    MemoryManager.buildSystemPrompt(persona, dao, id) +
+                            (if (recall.isBlank()) "" else "\n\n$recall")
+                }
+                if (mode != "chat") sys += "\n\n回答用完整自然段，不要用 ||| 分隔。"
+                val thinkOn = conversations.find { it.id == id }?.thinking == true
+                if (mode == "normal" && thinkOn) sys += "\n\n回答前先想一下：把思考过程写在 <think> 和 </think> 之间（两三句），然后写正式回答。"
                 val systemPrompt = sys
+                Toast.makeText(context, if (systemPrompt.contains("<think>")) "提示词里有思考指令 ✓" else "提示词里没有思考指令 ✗", Toast.LENGTH_SHORT).show()
                 val turns = listOf(ChatTurn("system", systemPrompt)) +
                         recent.map { ChatTurn(it.role, it.content) }
                 val history = if (imageBase64 != null && turns.isNotEmpty()) {
@@ -263,12 +276,15 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
         ) {
         TextButton(onClick = onBack) { Text("⚙ 设置") }
         Spacer(Modifier.width(8.dp))
-            Text(
-                conversations.find { it.id == conversationId }?.title ?: "MyBot",
-                style = MaterialTheme.typography.titleLarge,
-                maxLines = 1
-            )
-            TextButton(onClick = { showHistory = true }) { Text("历史", fontSize = 13.sp) }
+        Text(
+            conversations.find { it.id == conversationId }?.title ?: "MyBot",
+            style = MaterialTheme.typography.titleLarge,
+            maxLines = 1
+        )
+        if (currentMode == "chat") {
+            Text("纯聊天", fontSize = 11.sp, color = Color.Gray)
+        }
+        TextButton(onClick = { showHistory = true }) { Text("历史", fontSize = 13.sp) }
             Spacer(Modifier.weight(1f))
             TextButton(onClick = {
                 val cid = conversationId
@@ -298,7 +314,10 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
                                     },
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    Text(c.title, maxLines = 1)
+                                    Text(
+                                        if (c.mode == "chat") "${c.title}（纯聊天）" else c.title,
+                                        maxLines = 1
+                                    )
                                 }
                                 TextButton(onClick = {
                                     showHistory = false
@@ -309,15 +328,26 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
                     }
                 },
                 confirmButton = {
-                    TextButton(onClick = {
-                        scope.launch {
-                            val newId = dao.insertConversation(
-                                Conversation(title = "对话 ${conversations.size + 1}")
-                            )
-                            conversationId = newId
-                            showHistory = false
-                        }
-                    }) { Text("＋ 新对话") }
+                    Row {
+                        TextButton(onClick = {
+                            scope.launch {
+                                val newId = dao.insertConversation(
+                                    Conversation(title = "对话 ${conversations.size + 1}", mode = "normal")
+                                )
+                                conversationId = newId
+                                showHistory = false
+                            }
+                        }) { Text("＋ 普通", fontSize = 13.sp) }
+                        TextButton(onClick = {
+                            scope.launch {
+                                val newId = dao.insertConversation(
+                                    Conversation(title = "纯聊天 ${conversations.size + 1}", mode = "chat")
+                                )
+                                conversationId = newId
+                                showHistory = false
+                            }
+                        }) { Text("＋ 纯聊天", fontSize = 13.sp) }
+                    }
                 },
                 dismissButton = {
                     TextButton(onClick = { showHistory = false }) { Text("关闭") }
@@ -466,6 +496,14 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
             }
             IconButton(onClick = { showDrawDialog = true }) {
                 Text("🎨", fontSize = 22.sp)
+            }
+            if (currentMode == "normal") {
+                TextButton(onClick = {
+                    val cid = conversationId
+                    if (cid != null) {
+                        scope.launch { dao.setThinking(cid, !currentThinking) }
+                    }
+                }) { Text(if (currentThinking) "💭 开" else "💭 关", fontSize = 12.sp) }
             }
             OutlinedTextField(
                 value = input,

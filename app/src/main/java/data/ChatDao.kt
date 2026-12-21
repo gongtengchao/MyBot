@@ -12,6 +12,9 @@ interface ChatDao {
     @Query("UPDATE conversations SET title = :title WHERE id = :id")
     suspend fun renameConversation(id: Long, title: String)
 
+    @Query("UPDATE conversations SET thinking = :on WHERE id = :id")
+    suspend fun setThinking(id: Long, on: Boolean)
+
     @Query("DELETE FROM conversations WHERE id = :id")
     suspend fun deleteConversation(id: Long)
 
