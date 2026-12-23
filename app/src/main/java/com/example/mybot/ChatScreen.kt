@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -68,6 +69,9 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val dao = remember { ChatDatabase.get(context).chatDao() }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val settingsForUi by repository.settings.collectAsState(initial = null)
+    val tts = remember { TtsSpeaker(context) }
+    DisposableEffect(Unit) { onDispose { tts.shutdown() } }
 
     var conversationId by remember { mutableStateOf<Long?>(null) }
     var messages by remember { mutableStateOf<List<Message>>(emptyList()) }
@@ -319,26 +323,38 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
                             }
                         }
                     }
+                    Spacer(Modifier.height(4.dp))
+                    TextButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) { Text("⚙ 设置") }
+                    TextButton(onClick = {
+                        val cid = conversationId
+                        if (cid != null) {
+                            scope.launch {
+                                dao.clearMessages(conversationId = cid)
+                                dao.deleteSummary(cid)
+                                dao.clearVectors(cid)
+                                dao.clearFactsOf(cid)
+                            }
+                        }
+                    }, modifier = Modifier.fillMaxWidth()) { Text("🗑 清空本对话") }
                 }
             }
         }
     ) {
         Column(modifier = Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                TextButton(onClick = onBack) { Text("⚙ 设置") }
-                Spacer(Modifier.width(8.dp))
+                TextButton(onClick = { scope.launch { drawerState.open() } }) { Text("☰", fontSize = 20.sp) }
                 Text(
                     conversations.find { it.id == conversationId }?.title ?: "MyBot",
-                    style = MaterialTheme.typography.titleLarge,
-                    maxLines = 1
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f)
                 )
                 if (currentMode == "chat") {
                     Text("纯聊天", fontSize = 11.sp, color = Color.Gray)
                 }
-                TextButton(onClick = { scope.launch { drawerState.open() } }) { Text("☰", fontSize = 18.sp) }
                 TextButton(onClick = {
                     val cid = conversationId
                     if (cid != null) {
@@ -347,22 +363,9 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
                             showMemory = true
                         }
                     }
-                }) { Text("🧠", fontSize = 14.sp) }
-                Spacer(Modifier.weight(1f))
-                TextButton(onClick = {
-                    val cid = conversationId
-                    if (cid != null) {
-                        scope.launch {
-                            dao.clearMessages(conversationId = cid)
-                            dao.deleteSummary(cid)
-                            dao.clearVectors(cid)
-                            dao.clearFactsOf(cid)
-                        }
-                    }
-                }) {
-                    Text("清空${conversationId ?: "?"}", fontSize = 13.sp)
-                }
+                }) { Text("🧠", fontSize = 16.sp) }
             }
+            HorizontalDivider(color = Color(0xFFE3E7F0), thickness = 1.dp)
 
             if (showMemory) {
                 AlertDialog(
@@ -477,7 +480,9 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
                                 dao.clearImagePath(id)
                             }
                         },
-                        onPreview = { path -> previewPath = path }
+                        onPreview = { path -> previewPath = path },
+                        onSpeak = { tts.speak(it) },
+                        avatarPath = settingsForUi?.avatarPath ?: ""
                     )
                 }
                 val liveThink = thinkingText
@@ -495,7 +500,8 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
                 if (!live.isNullOrEmpty()) {
                     item {
                         MessageBubble(
-                            Message(id = -1, conversationId = 0, role = "assistant", content = live)
+                            Message(id = -1, conversationId = 0, role = "assistant", content = live),
+                            avatarPath = settingsForUi?.avatarPath ?: ""
                         )
                     }
                 } else if (sending) {
@@ -554,16 +560,31 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
                         }
                     }) { Text(if (currentThinking) "💭 开" else "💭 关", fontSize = 12.sp) }
                 }
-                OutlinedTextField(
+                TextField(
                     value = input,
                     onValueChange = { input = it },
                     modifier = Modifier.weight(1f),
                     placeholder = { Text("说点什么…") },
-                    maxLines = 4
+                    maxLines = 4,
+                    shape = RoundedCornerShape(24.dp),
+                    colors = TextFieldDefaults.colors(
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent,
+                        disabledIndicatorColor = Color.Transparent,
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant
+                    )
                 )
-                Spacer(Modifier.width(8.dp))
-                Button(onClick = { send() }, enabled = !sending && conversationId != null) {
-                    Text("发送")
+                Spacer(Modifier.width(6.dp))
+                Button(
+                    onClick = { send() },
+                    enabled = !sending && conversationId != null,
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(0.dp),
+                    modifier = Modifier.size(46.dp)
+                ) {
+                    Text("➤", fontSize = 18.sp)
                 }
             }
         }
@@ -601,7 +622,9 @@ fun ChatScreen(repository: SettingsRepository, onBack: () -> Unit) {
 private fun MessageBubble(
     message: Message,
     onDeleteImage: (Long) -> Unit = {},
-    onPreview: (String) -> Unit = {}
+    onPreview: (String) -> Unit = {},
+    onSpeak: (String) -> Unit = {},
+    avatarPath: String = ""
 ) {
     val context = LocalContext.current
     val isUser = message.role == "user"
@@ -609,8 +632,26 @@ private fun MessageBubble(
 
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start
+        horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start,
+        verticalAlignment = Alignment.Top
     ) {
+        if (!isUser) {
+            if (avatarPath.isNotBlank()) {
+                val abmp = remember(avatarPath) { BitmapFactory.decodeFile(avatarPath) }
+                if (abmp != null) {
+                    Image(
+                        bitmap = abmp.asImageBitmap(),
+                        contentDescription = "头像",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.padding(end = 6.dp, top = 2.dp).size(28.dp).clip(CircleShape)
+                    )
+                } else {
+                    Text("🐋", fontSize = 22.sp, modifier = Modifier.padding(end = 6.dp, top = 2.dp))
+                }
+            } else {
+                Text("🐋", fontSize = 22.sp, modifier = Modifier.padding(end = 6.dp, top = 2.dp))
+            }
+        }
         Surface(
             color = if (isUser) MaterialTheme.colorScheme.primary
             else MaterialTheme.colorScheme.surfaceVariant,
@@ -673,7 +714,19 @@ private fun MessageBubble(
                     color = contentColor,
                     modifier = Modifier
                 )
+                if (!isUser) {
+                    Text(
+                        "🔊",
+                        fontSize = 16.sp,
+                        modifier = Modifier
+                            .clickable { onSpeak(message.content) }
+                            .padding(top = 4.dp)
+                    )
+                }
             }
+        }
+        if (isUser) {
+            Text("👤", fontSize = 22.sp, modifier = Modifier.padding(start = 6.dp, top = 2.dp))
         }
     }
 }

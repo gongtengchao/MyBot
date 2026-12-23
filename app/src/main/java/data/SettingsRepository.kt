@@ -27,7 +27,8 @@ data class Settings(
     val providerKeys: Map<String, String> = emptyMap(),
     val persona: String = "",
     val multiBubble: Boolean = true,
-    val thinking: Boolean = false
+    val thinking: Boolean = false,
+    val avatarPath: String = ""
 )
 
 class SettingsRepository(private val context: Context) {
@@ -44,6 +45,7 @@ class SettingsRepository(private val context: Context) {
         val KEY_DASHSCOPE = stringPreferencesKey("api_key_dashscope")
         val MULTI_BUBBLE = booleanPreferencesKey("multi_bubble")
         val THINKING = booleanPreferencesKey("thinking")
+        val AVATAR_PATH = stringPreferencesKey("avatar_path")
     }
 
     val settings: Flow<Settings> = context.dataStore.data.map { p ->
@@ -55,6 +57,7 @@ class SettingsRepository(private val context: Context) {
             persona = p[Keys.PERSONA] ?: "",
             multiBubble = p[Keys.MULTI_BUBBLE] ?: true,
             thinking = p[Keys.THINKING] ?: false,
+            avatarPath = p[Keys.AVATAR_PATH] ?: "",
             providerKeys = listOf(
                 "deepseek" to (p[Keys.KEY_DEEPSEEK] ?: ""),
                 "siliconflow" to (p[Keys.KEY_SILICONFLOW] ?: ""),
@@ -84,6 +87,7 @@ class SettingsRepository(private val context: Context) {
         }
         context.dataStore.edit { p -> p[k] = key }
     }
+
     suspend fun savePersona(text: String) {
         context.dataStore.edit { p -> p[Keys.PERSONA] = text }
     }
@@ -94,5 +98,9 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun saveThinking(on: Boolean) {
         context.dataStore.edit { p -> p[Keys.THINKING] = on }
+    }
+
+    suspend fun saveAvatar(path: String) {
+        context.dataStore.edit { p -> p[Keys.AVATAR_PATH] = path }
     }
 }

@@ -55,6 +55,14 @@ import com.example.mybot.data.MemoryFact
 import androidx.compose.foundation.layout.imePadding
 import com.example.mybot.data.providerOf
 import androidx.compose.material3.Switch
+import android.graphics.BitmapFactory
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 
 
 
@@ -97,6 +105,7 @@ fun SettingsScreen(repository: SettingsRepository, onOpenChat: () -> Unit) {
     var model by remember { mutableStateOf("") }
     var imageApiKey by remember { mutableStateOf("") }
     var persona by remember { mutableStateOf("") }
+    var avatarPath by remember { mutableStateOf("") }
     var providerKeys by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var testing by remember { mutableStateOf(false) }
     var lastReply by remember { mutableStateOf("") }
@@ -120,6 +129,18 @@ fun SettingsScreen(repository: SettingsRepository, onOpenChat: () -> Unit) {
         }
         pendingAction = ""
     }
+    val avatarPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            val path = saveAvatarFromUri(context, uri)
+            if (path != null) {
+                avatarPath = path
+                scope.launch { repository.saveAvatar(path) }
+                Toast.makeText(context, "头像已设置", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         val s = repository.settings.first()
@@ -128,6 +149,7 @@ fun SettingsScreen(repository: SettingsRepository, onOpenChat: () -> Unit) {
         model = s.model
         imageApiKey = s.imageApiKey
         persona = s.persona
+        avatarPath = s.avatarPath
         var keys = s.providerKeys
         if (keys.isEmpty() && s.apiKey.isNotBlank()) {
             val pv = providerOf(s.baseUrl)
@@ -203,6 +225,30 @@ fun SettingsScreen(repository: SettingsRepository, onOpenChat: () -> Unit) {
             modifier = Modifier.fillMaxWidth(),
             maxLines = 4
         )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("小鲸鱼头像", modifier = Modifier.weight(1f))
+            if (avatarPath.isNotBlank()) {
+                val bmp = remember(avatarPath) { BitmapFactory.decodeFile(avatarPath) }
+                if (bmp != null) {
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = "头像",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.padding(end = 8.dp).size(40.dp).clip(CircleShape)
+                    )
+                }
+            }
+            TextButton(onClick = {
+                avatarPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            }) { Text("选择头像", fontSize = 13.sp) }
+            if (avatarPath.isNotBlank()) {
+                TextButton(onClick = {
+                    avatarPath = ""
+                    scope.launch { repository.saveAvatar("") }
+                }) { Text("清除", fontSize = 13.sp) }
+            }
+        }
+
 
 
         Button(
@@ -362,3 +408,16 @@ private fun enqueueTenSeconds(context: Context) {
     WorkManager.getInstance(context).enqueue(request)
     Toast.makeText(context, "10 秒后给你发消息", Toast.LENGTH_SHORT).show()
 }
+private fun saveAvatarFromUri(context: Context, uri: android.net.Uri): String? {
+    return try {
+        val bmp = BitmapFactory.decodeStream(context.contentResolver.openInputStream(uri))
+            ?: return null
+        val dir = java.io.File(context.filesDir, "images").apply { mkdirs() }
+        val file = java.io.File(dir, "avatar_${System.currentTimeMillis()}.jpg")
+        file.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it) }
+        file.absolutePath
+    } catch (e: Exception) {
+        null
+    }
+}
+
